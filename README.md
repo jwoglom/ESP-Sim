@@ -336,6 +336,11 @@ from ESP-IDF's copy. They check:
 The portal, DNS and screen lanes are separate: they need neither mbedTLS nor
 ESP-IDF, so they build with plain `cc`.
 
+On GitHub, `.github/workflows/ci.yml` builds the firmware in Espressif's
+ESP-IDF image and runs every lane below on each pull request and on `main`,
+and keeps the built firmware as an artifact of the run. It also regenerates
+the Tandem pump's codec from faketandem and runs the C pump against it.
+
 | Lane | Command | Covers |
 |---|---|---|
 | Core, CGM, YpsoPump (default) | `make -C test/host` | The pod core, the CGM (G6, G7, CareSens Air) and YpsoPump state machines |
