@@ -21,6 +21,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/jwoglom/faketandem/pkg/log"
 	"github.com/jwoglom/faketandem/pkg/pumpx2/messages"
 	_ "github.com/jwoglom/faketandem/pkg/pumpx2/messages/all"
 	"github.com/jwoglom/faketandem/pkg/pumpx2/messages/layout"
@@ -28,7 +29,13 @@ import (
 
 func main() {
 	root := flag.String("root", "../..", "the ESP-Sim checkout")
+	checkBinary := flag.String("check", "", "instead of generating, check the C pump at this path (test/host/tandem_stdio) against faketandem")
 	flag.Parse()
+	log.SetOutput(func(log.Level, string) {}) // faketandem's own log: what it refuses is the scripts' doing
+	if *checkBinary != "" {
+		check(*checkBinary)
+		return
+	}
 
 	layouts, err := layout.All()
 	if err != nil {
