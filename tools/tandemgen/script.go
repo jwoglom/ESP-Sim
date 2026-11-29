@@ -54,6 +54,23 @@ func (s *script) advance(d time.Duration) {
 	}
 }
 
+// jump moves the clock on in longer steps, with one tick at each: hours go
+// by without a tick for every second of them.
+func (s *script) jump(d, by time.Duration) {
+	for ; d >= by; d -= by {
+		s.at(s.now.Add(by))
+		s.record(step{kind: 'K', events: s.p.tick()})
+	}
+}
+
+func (s *script) subscribe(chr int, on bool) {
+	n := 0
+	if on {
+		n = 1
+	}
+	s.record(step{kind: 'S', chr: chr, number: n, events: s.p.subscribe(chr, on)})
+}
+
 func (s *script) connect(mtu int) {
 	s.mtu = mtu
 	ok, ev := s.p.connect(mtu)
