@@ -28,6 +28,7 @@ else
 fi
 
 cd "$ROOT/tools/tandemgen"
+go mod tidy >/dev/null 2>&1 || go mod tidy
 if [ "${1:-}" = "-check" ]; then
     # Builds the C pump behind standard input and output, then has faketandem's
     # own client pair with it and compares its answers with faketandem's.
