@@ -695,7 +695,8 @@ static void test_history_ring(void)
     CHECK(heard_message(TD_HISTORY_LOG_RESPONSE, tx, BYTES(0, 1)));
     for (uint32_t seq = 120; seq >= 25; seq--) {
         heard_t h;
-        CHECK(heard(&h) && h.chr == TD_CHR_HISTORY_LOG && h.opcode == TD_OP_HISTORY_LOG_STREAM_RESPONSE && h.tx_id == tx);
+        CHECK(heard(&h) && h.chr == TD_CHR_HISTORY_LOG && h.opcode == TD_OP_HISTORY_LOG_STREAM_RESPONSE);
+        CHECK(h.tx_id == tx);
         CHECK(h.len == 2 + TD_HISTORY_RECORD && h.cargo[0] == 1 && h.cargo[1] == 1);
         /* Suspended (11) at the odd numbers, resumed (12) at the even. */
         CHECK(td_u16(h.cargo + 2) == (seq % 2 ? 11 : 12) && td_u32(h.cargo + 8) == seq);
@@ -752,7 +753,8 @@ static void test_cartridge_change(void)
     CHECK(heard_message(TD_DETECTING_CARTRIDGE_STATE_STREAM_RESPONSE, tx, BYTES(0, 0)) && heard_nothing());
     for (int percent = 20; percent <= 80; percent += 20) {
         seconds_pass(1);
-        CHECK(heard_message(TD_DETECTING_CARTRIDGE_STATE_STREAM_RESPONSE, tx, BYTES((uint8_t)percent, 0)) && heard_nothing());
+        CHECK(heard_message(TD_DETECTING_CARTRIDGE_STATE_STREAM_RESPONSE, tx, BYTES((uint8_t)percent, 0)));
+        CHECK(heard_nothing());
         CHECK(p->st.reservoir == 200.0); /* not the new cartridge's yet */
     }
     seconds_pass(1);

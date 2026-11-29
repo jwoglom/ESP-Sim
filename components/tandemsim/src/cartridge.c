@@ -270,6 +270,8 @@ void td_cartridge_tick(tandem_t *p)
         detection_step(p);
     }
     if (due(c->fill_limit_at_ms, now)) {
+        /* Once: with no phone paired to be told, the button stays down. */
+        c->fill_limit_at_ms = 0;
         tandem_fill_tubing_button(p, false);
     }
     if (due(c->cannula_at_ms, now)) {

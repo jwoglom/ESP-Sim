@@ -518,14 +518,14 @@ var sessions = []session{
 		s.status("TimeSinceResetRequest")
 		// Half an hour on; then to the next day; then back a year; then to the same time.
 		pumpTime := int(sessionStart.Unix() - 1199145600)
-		s.cargo(chrControl, "ChangeTimeDateRequest", u32(pumpTime + 1800))
+		s.cargo(chrControl, "ChangeTimeDateRequest", u32(pumpTime+1800))
 		s.status("TimeSinceResetRequest", "CurrentBolusStatusRequest")
 		s.advance(5 * time.Second)
-		s.cargo(chrControl, "ChangeTimeDateRequest", u32(pumpTime + 1805 + 86400))
+		s.cargo(chrControl, "ChangeTimeDateRequest", u32(pumpTime+1805+86400))
 		s.status("TimeSinceResetRequest")
-		s.cargo(chrControl, "ChangeTimeDateRequest", u32(pumpTime - 365*86400 + 77))
+		s.cargo(chrControl, "ChangeTimeDateRequest", u32(pumpTime-365*86400+77))
 		s.status("TimeSinceResetRequest", "ProfileStatusRequest")
-		s.cargo(chrControl, "ChangeTimeDateRequest", u32(pumpTime - 365*86400 + 77))
+		s.cargo(chrControl, "ChangeTimeDateRequest", u32(pumpTime-365*86400+77))
 		s.cargo(chrControl, "ChangeTimeDateRequest", []byte{0, 0, 0, 0})
 		// What is written from here on is stamped with the pump's new time.
 		s.control("BolusPermissionRequest", nil)
@@ -781,6 +781,79 @@ var sessions = []session{
 		s.cargo(chrControl, "FillCannulaRequest", u16(0))
 		s.control("ResumePumpingRequest", nil)
 		s.history(2)
+		s.disconnect()
+	}},
+	{"odd_requests", func(s *script) {
+		s.paired()
+		// Messages only a pump sends, sent to it: these get no answer. (faketandem answers
+		// most other responses sent as requests with a response of no cargo; the C pump
+		// answers none, so none are scripted.)
+		s.cargo(chrCurrentStatus, "ErrorResponse", []byte{1, 2})
+		s.cargo(chrControlStream, "FillTubingStateStreamResponse", []byte{1})
+		s.cargo(chrHistoryLog, "HistoryLogStreamResponse", cat([]byte{1, 1}, make([]byte, 26)))
+		s.status("CurrentBasalStatusRequest")
+		// History asked for in every shape.
+		s.control("SuspendPumpingRequest", nil)
+		s.control("ResumePumpingRequest", nil)
+		s.control("SuspendPumpingRequest", nil)
+		s.control("ResumePumpingRequest", nil)
+		for _, rq := range [][2]int{{4, 255}, {4, 0x80}, {2, 1}, {3, 2}, {9, 3}, {0xffffffff, 255}, {5, 1}, {6, 255}} {
+			s.cargo(chrCurrentStatus, "HistoryLogRequest", cat(u32(rq[0]), []byte{byte(rq[1])}))
+		}
+		// A profile's name of 17 letters is one more than IDPSettingsResponse has room for.
+		s.cargo(chrControl, "CreateIDPRequest", cat([]byte("Seventeen letters"), u32(10000), u16(0), u16(1000), u16(110), u16(50), u16(300), []byte{0, 0, 0xff, 1}))
+		s.status("ProfileStatusRequest")
+		s.request(chrCurrentStatus, "IDPSettingsRequest", params{"idpId": 2})
+		s.request(chrCurrentStatus, "IDPSegmentRequest", params{"idpId": 2, "segmentIndex": 0})
+		s.disconnect()
+	}},
+	{"between_seconds", func(s *script) {
+		s.paired()
+		// Ticks do not fall on the second, nor requests on a tick.
+		tick := func(d time.Duration) {
+			s.at(s.now.Add(d))
+			s.record(step{kind: 'K', events: s.p.tick()})
+		}
+		tick(250 * time.Millisecond)
+		s.at(s.now.Add(133 * time.Millisecond))
+		s.control("InitiateBolusRequest", bolus(1000, 1))
+		for i := 0; i < 7; i++ {
+			tick(999 * time.Millisecond)
+		}
+		s.status("CurrentBolusStatusRequest", "ControlIQIOBRequest", "TimeSinceResetRequest", "InsulinStatusRequest")
+		tick(1 * time.Millisecond)
+		s.at(s.now.Add(500 * time.Millisecond))
+		s.control("CancelBolusRequest", params{"bolusId": 1})
+		s.status(deliveryReads...)
+		s.control("InitiateBolusRequest", bolus(777, 2))
+		for i := 0; i < 16; i++ {
+			tick(1001 * time.Millisecond)
+		}
+		s.status(deliveryReads...)
+		s.control("SetTempRateRequest", tempRate(15, 137))
+		tick(617 * time.Millisecond)
+		s.status("TempRateRequest")
+		for i := 0; i < 30; i++ {
+			tick(29973 * time.Millisecond)
+		}
+		s.status(deliveryReads...)
+		tick(1 * time.Millisecond)
+		tick(826 * time.Millisecond)
+		tick(1 * time.Millisecond)
+		s.status(deliveryReads...)
+		s.control("SetTempRateRequest", tempRate(45, 63))
+		tick(59999 * time.Millisecond)
+		s.control("StopTempRateRequest", nil)
+		s.control("SetTempRateRequest", tempRate(45, 63))
+		tick(60001 * time.Millisecond)
+		s.control("SuspendPumpingRequest", nil)
+		s.basalCycle(true)
+		tick(10001 * time.Millisecond)
+		tick(80001 * time.Millisecond)
+		s.control("ResumePumpingRequest", nil)
+		tick(299999 * time.Millisecond)
+		s.status(deliveryReads...)
+		s.history(16)
 		s.disconnect()
 	}},
 }

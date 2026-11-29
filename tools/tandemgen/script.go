@@ -15,7 +15,7 @@ import (
 type step struct {
 	kind   byte // T clock, K tick, C connect, S subscribe, W write, D disconnect, A session key, and the control panel's: R reservoir, B battery, E raise, Y basal cycle
 	chr    int
-	number int // the MTU of a connect, 1 or 0 of a subscribe or the basal cycle, a battery's percent, a raised bit
+	number int   // the MTU of a connect, 1 or 0 of a subscribe or the basal cycle, a battery's percent, a raised bit
 	amount int64 // a reservoir's milliunits, a malfunction's fault code
 	at     time.Time
 	data   []byte
