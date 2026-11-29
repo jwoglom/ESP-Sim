@@ -152,7 +152,7 @@ typedef struct {
     /* The body of the pump. */
     double reservoir;              /* units */
     uint8_t battery;               /* percent */
-    uint8_t cgm_sensor_type;
+    uint8_t cgm_sensor_type;       /* as SetSensorTypeRequest left it: kept, and read by nothing */
 
     /* Settings the phone writes. */
     bool closed_loop;              /* Control-IQ */
@@ -172,7 +172,6 @@ typedef struct {
     td_alert_t alerts[TD_ALERTS_MAX];
     uint8_t n_alerts;
     uint32_t last_alert_id;
-    uint64_t alarm_bits;           /* alarms set as bits alone */
 
     uint32_t history_next;         /* the sequence number the next record gets */
     uint8_t history_count;

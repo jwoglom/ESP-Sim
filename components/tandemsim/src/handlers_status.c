@@ -182,8 +182,8 @@ static void current_basal_status(tandem_t *p, const td_request_t *rq)
         modified = BASAL_MODIFIED_SUSPEND;
     }
     TD_REPLY(p, rq, current_basal_status_response, CURRENT_BASAL_STATUS_RESPONSE,
-             .profile_basal_rate = (uint32_t)(int)(profile * 1000), .current_basal_rate = (uint32_t)(int)(current * 1000),
-             .basal_modified_bitmask = modified);
+             .profile_basal_rate = (uint32_t)(int)(profile * 1000),
+             .current_basal_rate = (uint32_t)(int)(current * 1000), .basal_modified_bitmask = modified);
 }
 
 static void current_bolus_status(tandem_t *p, const td_request_t *rq)

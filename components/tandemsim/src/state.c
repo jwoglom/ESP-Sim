@@ -180,7 +180,7 @@ void td_idp_follow(tandem_t *p, int minute)
 
 uint64_t td_note_bits(const tandem_t *p, td_note_t category)
 {
-    uint64_t mask = category == TD_NOTE_ALARM ? p->st.alarm_bits : 0;
+    uint64_t mask = 0;
     for (int i = 0; i < p->st.n_alerts; i++) {
         if (p->st.alerts[i].category == category && p->st.alerts[i].bit < 64) {
             mask |= (uint64_t)1 << p->st.alerts[i].bit;
@@ -258,9 +258,6 @@ bool td_note_raise(tandem_t *p, td_note_t category, uint8_t bit, uint32_t fault_
 /* Acknowledged: off the pump, with the record a cleared one leaves. */
 void td_note_clear(tandem_t *p, td_note_t category, uint8_t bit)
 {
-    if (category == TD_NOTE_ALARM) {
-        p->st.alarm_bits &= ~((uint64_t)1 << bit);
-    }
     int64_t now = td_now(p);
     int kept = 0;
     for (int i = 0; i < p->st.n_alerts; i++) {
