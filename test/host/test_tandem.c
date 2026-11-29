@@ -855,6 +855,31 @@ static void test_cartridge_change(void)
     CHECK(heard_nothing() && p->st.reservoir < 217.7 && !p->cartridge.cannula_filling);
 }
 
+static void test_panel_status(void)
+{
+    char json[1024];
+    board_start(NULL);
+    size_t n = tandem_status_json(&board.pump, json, sizeof json);
+    CHECK(n > 0 && n == strlen(json) && json[0] == '{' && json[n - 1] == '}');
+    CHECK(strstr(json, "\"name\":\"Tandem Mobi 344\"") != NULL);
+    CHECK(strstr(json, "\"pairingCode\":\"123456\"") != NULL);
+    CHECK(strstr(json, "\"reservoir\":200.00") != NULL);
+    CHECK(strstr(json, "\"battery\":85") != NULL);
+    CHECK(strstr(json, "\"suspended\":false") != NULL);
+    CHECK(strstr(json, "\"alerts\":[]") != NULL);
+
+    /* Every notification it can hold still fits what the panel reads into. */
+    tandem_set_reservoir(&board.pump, 12.5);
+    for (int bit = 0; bit < TD_ALERTS_MAX + 2; bit++) {
+        tandem_raise(&board.pump, TD_NOTE_ALERT, (uint8_t)(40 + bit), 0);
+    }
+    n = tandem_status_json(&board.pump, json, sizeof json);
+    CHECK(n > 0 && n < sizeof json - 64 && json[n - 2] == ']');
+    CHECK(strstr(json, "\"reservoir\":12.50") != NULL);
+    CHECK(strstr(json, "{\"category\":2,\"bit\":40}") != NULL);
+    CHECK(tandem_status_json(&board.pump, json, 40) == 0);
+}
+
 int main(void)
 {
     test_message_table();
@@ -869,6 +894,8 @@ int main(void)
     test_state();
     test_history_ring();
     test_cartridge_change();
+
+    test_panel_status();
 
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;

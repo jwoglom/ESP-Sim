@@ -290,6 +290,25 @@
   <span class="chip" id="tlink" role="status">—</span>
 </header>
 
+  <section class="card" aria-labelledby="th-status">
+    <h2 id="th-status">Pump</h2>
+    <div class="big">
+      <span class="val" id="treservoir">—</span>
+      <span class="unit">U in the cartridge</span>
+      <span class="chip" id="tstate">—</span>
+    </div>
+    <dl>
+      <dt>Basal</dt><dd id="tbasal">—</dd>
+      <dt>Temp rate</dt><dd id="ttemp">—</dd>
+      <dt>Bolus</dt><dd id="tbolus">—</dd>
+      <dt>Insulin on board</dt><dd id="tiob">—</dd>
+      <dt>Control-IQ</dt><dd id="tciq">—</dd>
+      <dt>Battery</dt><dd id="tbattery">—</dd>
+      <dt>Showing</dt><dd id="talerts">—</dd>
+      <dt>History</dt><dd id="thistory">—</dd>
+    </dl>
+  </section>
+
   <section class="card" aria-labelledby="th-pair">
     <h2 id="th-pair">Pairing</h2>
     <div class="big">
@@ -329,6 +348,51 @@
       <div style="flex:0"><button class="primary" id="tstateSet">Set mode</button></div>
     </div>
     <div class="muted" style="margin-top:8px">A real pump shows its code only while its pairing screen is open. Not discoverable drops the phone and refuses every connection, to test how the app waits.</div>
+  </section>
+
+  <section class="card" aria-labelledby="th-body">
+    <h2 id="th-body">Cartridge and battery</h2>
+    <div class="row">
+      <div><label for="tresIn">Units in the cartridge (0–300)</label><input type="number" id="tresIn" min="0" max="300" step="0.5"></div>
+      <div style="flex:0"><button class="primary" id="tresSet">Set</button></div>
+    </div>
+    <div class="row" style="margin-top:12px">
+      <div><label for="tbatIn">Battery (0–100 %)</label><input type="number" id="tbatIn" min="0" max="100" step="1"></div>
+      <div style="flex:0"><button class="primary" id="tbatSet">Set</button></div>
+    </div>
+    <div class="muted" style="margin-top:8px">Delivery draws the cartridge down and the battery drains by itself. The pump raises its low insulin and low power alerts as they pass their thresholds.</div>
+  </section>
+
+  <section class="card" aria-labelledby="th-raise">
+    <h2 id="th-raise">Alerts and alarms</h2>
+    <div class="row">
+      <div><label for="traiseIn">Have the pump show</label><select id="traiseIn">
+        <option value="2,0">Low insulin alert</option>
+        <option value="2,2">Low power alert</option>
+        <option value="3,2">Occlusion alarm</option>
+        <option value="3,18">Resume pump alarm</option>
+        <option value="5,0">Malfunction</option>
+      </select></div>
+      <div style="flex:0"><button class="primary" id="traise">Raise</button></div>
+    </div>
+    <div class="muted" style="margin-top:8px">The phone is told at once, and the app dismisses what it can. The simulated pump keeps delivering through an alarm it is only made to show: suspend it from the app to see a stopped pump.</div>
+  </section>
+
+  <section class="card" aria-labelledby="th-cart">
+    <h2 id="th-cart">Cartridge change</h2>
+    <dl><dt>Procedure</dt><dd id="tworkflow">—</dd></dl>
+    <div class="row" style="margin-top:12px">
+      <div><label for="tcartIn">The new cartridge holds (U)</label><input type="number" id="tcartIn" min="1" max="300" step="1" value="200"></div>
+      <div style="flex:0"><button id="tcartSet">Put it in</button></div>
+    </div>
+    <div class="actions"><button id="tfill">Hold the fill button</button></div>
+    <div class="muted" style="margin-top:8px">The app starts each step, and these are the person's part: putting the cartridge in once the pump is ready, and holding the pump's button while the tubing fills. Without a cartridge put in here, the pump finds the one it had.</div>
+  </section>
+
+  <section class="card" aria-labelledby="th-cycle">
+    <h2 id="th-cycle">Basal history</h2>
+    <label><input type="checkbox" id="tcycle"> Write a basal delivery record every five minutes</label>
+    <div class="muted" style="margin-top:8px">As a real pump does. Off, as in faketandem's default pump, basal is delivered second by second and writes no records. Loop and Trio's Tandem driver reads these records to account for basal.</div>
   </section>
 
   <section class="card" aria-labelledby="th-forget">
@@ -844,8 +908,12 @@ refresh(); setInterval(refresh, 1000);
 (function(){
 const $ = id=>document.getElementById('t'+id);
 const ADVERTISING = ['not discoverable','discoverable, no code showing','showing its pairing code','pairing, second step'];
-let edited = {};
-['codeIn','stateIn'].forEach(id=>$(id).oninput=()=>edited[id]=true);
+const CATEGORY = ['','reminder','alert','alarm','CGM alert','malfunction'];
+const NAMED = {'2,0':'low insulin alert','2,2':'low power alert','3,2':'occlusion alarm','3,18':'resume pump alarm','3,23':'resume pump alarm'};
+const WORKFLOW = ['none under way','changing the cartridge','filling the tubing'];
+let edited = {}, last = {};
+['codeIn','stateIn','resIn','batIn'].forEach(id=>$(id).oninput=()=>edited[id]=true);
+const u = (v, d)=>(+v).toFixed(d == null ? 2 : d);
 
 function say(t){ $('msg').textContent=t; if(t) setTimeout(()=>{ if($('msg').textContent===t) $('msg').textContent=''; }, 5000); }
 
@@ -871,6 +939,22 @@ function chip(el, text, cls){ el.textContent=text; el.className='chip '+(cls||''
 function span(s){ const h=Math.floor(s/3600), m=Math.floor(s%3600/60); return (h ? h+' h ' : '')+m+' min '+(s%60)+' s'; }
 
 function show(p){
+  last = p;
+  $('reservoir').textContent = u(p.reservoir, 1);
+  chip($('state'), p.suspended ? 'suspended' : 'delivering', p.suspended ? 'warn' : 'ok');
+  $('basal').textContent = u(p.rate, 3)+' U/h now, '+u(p.profileRate, 3)+' U/h in the profile';
+  $('temp').textContent = p.tempActive ? p.tempPercent+' %, '+Math.ceil(p.tempLeft/60)+' min left' : 'none';
+  $('bolus').textContent = p.bolusActive ? u(p.bolusDelivered)+' of '+u(p.bolusTotal)+' U' : 'none';
+  $('iob').textContent = u(p.iob)+' U';
+  $('ciq').textContent = p.controlIq ? 'on' : 'off';
+  $('battery').textContent = p.battery+' %';
+  $('alerts').textContent = p.alerts.length ? p.alerts.map(a=>NAMED[a.category+','+a.bit] || (CATEGORY[a.category]+' '+a.bit)).join(', ') : 'nothing';
+  $('history').textContent = p.historyRecords+' records';
+  $('workflow').textContent = (WORKFLOW[p.workflow] || p.workflow) + (p.workflow === 1 ? (p.cartridgeLoaded ? ': the new cartridge is in' : p.cartridgeReady ? ': ready for the cartridge' : ': not ready yet') : '');
+  $('fill').textContent = p.fillButtonDown ? 'Let go of the fill button' : 'Hold the fill button';
+  if(!edited.resIn && document.activeElement!==$('resIn')) $('resIn').value = u(p.reservoir, 1);
+  if(!edited.batIn && document.activeElement!==$('batIn')) $('batIn').value = p.battery;
+  if(document.activeElement!==$('cycle')) $('cycle').checked = !!p.basalCycle;
   $('name').textContent = p.name;
   $('nameFull').textContent = p.name;
   $('serial').textContent = p.serial;
@@ -891,6 +975,12 @@ $('codeSet').onclick = ()=>{
   edited.codeIn = false; send({command:'tandemPairingCode', code}, 'Pairing code set');
 };
 $('stateSet').onclick = ()=>{ edited.stateIn = false; send({command:'tandemPairingState', state:+$('stateIn').value}, 'Pairing mode set'); };
+$('resSet').onclick = ()=>{ edited.resIn = false; send({command:'tandemReservoir', units:+$('resIn').value}, 'Cartridge set'); };
+$('batSet').onclick = ()=>{ edited.batIn = false; send({command:'tandemBattery', percent:+$('batIn').value}, 'Battery set'); };
+$('raise').onclick = ()=>{ const [category, bit] = $('raiseIn').value.split(',').map(Number); send({command:'tandemRaise', category, bit, fault: category === 5 ? 1 : 0}, 'Raised'); };
+$('cartSet').onclick = ()=>send({command:'tandemCartridgeInsert', units:+$('cartIn').value}, 'The cartridge is in');
+$('fill').onclick = ()=>send({command:'tandemFillButton', down:!last.fillButtonDown}, last.fillButtonDown ? 'Button let go' : 'Button held');
+$('cycle').onchange = ()=>send({command:'tandemBasalCycle', on:$('cycle').checked}, $('cycle').checked ? 'Basal records on' : 'Basal records off');
 $('forget').onclick = e=>{ if(sure(e.currentTarget, 'Forget the pairing? The phone is dropped and has to pair again with the code.')) send({command:'tandemForget'}, 'Pairing forgotten'); };
 $('new').onclick = e=>{ if(sure(e.currentTarget, 'Forget this pump? The phone will need to pair with a new one.')) send({command:'tandemNew'}, 'A new pump'); };
 

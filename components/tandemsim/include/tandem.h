@@ -340,6 +340,9 @@ bool tandem_cartridge_ready(tandem_t *p);
 bool tandem_cartridge_insert(tandem_t *p, double units);
 bool tandem_fill_tubing_button(tandem_t *p, bool down);
 
+/* The pump as JSON, for the panel. Returns its length, or 0 when cap is too little. */
+size_t tandem_status_json(tandem_t *p, char *out, size_t cap);
+
 /* For tests: a session with this key, as a finished pairing leaves it. */
 void tandem_set_authenticated(tandem_t *p, const uint8_t *key, size_t key_len);
 /* The session key a pairing ends with: HMAC-SHA256(HMAC-SHA256(nonce, secret), 01),
