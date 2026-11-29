@@ -97,12 +97,16 @@ typedef struct {
     uint8_t bit;
 } td_alert_t;
 
-/* The history log keeps its newest TD_HISTORY_MAX records, in a ring:
- * sequence numbers go on counting, and a record that has left the ring is
- * not sent again (faketandem keeps them all). A record is stored without its
- * sequence number, which its place in the ring gives: type (2 bytes), pump
- * time (4), then the 16 bytes that are its own. */
-#define TD_HISTORY_MAX 96
+/* The history log keeps its newest records in a ring: sequence numbers go on
+ * counting, and a record that has left the ring is not sent again
+ * (faketandem keeps them all). The ring is the platform's to give
+ * (tandem_history_ring), as large as it has memory for: with five-minute
+ * basal records a day is some 300. The newest TD_HISTORY_SAVED are also
+ * kept in the saved state, and are what a restart starts with; a pump with
+ * no ring keeps only those. A record is stored without its sequence number,
+ * which its place in the ring gives: type (2 bytes), pump time (4), then the
+ * 16 bytes that are its own. */
+#define TD_HISTORY_SAVED 96
 #define TD_HISTORY_STORED 22
 #define TD_HISTORY_RECORD 26 /* as sent */
 
@@ -174,8 +178,8 @@ typedef struct {
     uint32_t last_alert_id;
 
     uint32_t history_next;         /* the sequence number the next record gets */
-    uint8_t history_count;
-    uint8_t history[TD_HISTORY_MAX][TD_HISTORY_STORED];
+    uint8_t history_count;         /* of the newest records, kept here */
+    uint8_t history[TD_HISTORY_SAVED][TD_HISTORY_STORED];
 } tandem_state_t;
 
 typedef struct {
@@ -292,6 +296,9 @@ typedef struct tandem {
     uint8_t n_iob_boluses, n_iob_deviations;
     td_basal_cycle_t cycle;
     td_cartridge_t cartridge;
+    /* The history log's ring, when the platform gave one. */
+    uint8_t (*history_ring)[TD_HISTORY_STORED];
+    uint32_t history_capacity, history_kept;
 } tandem_t;
 
 /* The pump faketandem starts as: serial 11223344, pairing code 123456. */
@@ -300,6 +307,11 @@ void tandem_state_default(tandem_state_t *st);
 void tandem_state_fresh(tandem_state_t *st, const tandem_io_t *io);
 bool tandem_state_valid(const tandem_state_t *st);
 void tandem_init(tandem_t *p, const tandem_state_t *st, const tandem_io_t *io);
+/* Gives the pump a ring of capacity records for its history log, which it
+ * starts with the records it saved. After tandem_init; the ring is the
+ * caller's to keep for as long as the pump runs. */
+void tandem_history_ring(tandem_t *p, uint8_t (*ring)[TD_HISTORY_STORED], uint32_t capacity);
+uint32_t tandem_history_kept(const tandem_t *p); /* records the pump can still send */
 /* About once a second. */
 void tandem_tick(tandem_t *p);
 

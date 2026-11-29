@@ -43,27 +43,59 @@ enum {
 static void add(tandem_t *p, uint16_t type, int64_t at_ms, const uint8_t payload[PAYLOAD])
 {
     tandem_state_t *st = &p->st;
-    uint8_t *slot = st->history[st->history_next % TD_HISTORY_MAX];
+    uint8_t *slot = st->history[st->history_next % TD_HISTORY_SAVED];
     td_put_u16(slot, type & 0x0fff);
     td_put_u32(slot + 2, td_pump_time_at(p, at_ms));
     memcpy(slot + 6, payload, PAYLOAD);
-    st->history_next++;
-    if (st->history_count < TD_HISTORY_MAX) {
+    if (st->history_count < TD_HISTORY_SAVED) {
         st->history_count++;
     }
+    if (p->history_ring) {
+        memcpy(p->history_ring[st->history_next % p->history_capacity], slot, TD_HISTORY_STORED);
+        if (p->history_kept < p->history_capacity) {
+            p->history_kept++;
+        }
+    }
+    st->history_next++;
     /* Most records come with a change that is saved at once; the basal
      * cycle's own are saved with the rest of what drifts. */
     p->drifted = true;
+}
+
+/* How many of the newest records the pump still has. */
+static uint32_t kept(const tandem_t *p)
+{
+    return p->history_ring ? p->history_kept : p->st.history_count;
+}
+
+void tandem_history_ring(tandem_t *p, uint8_t (*ring)[TD_HISTORY_STORED], uint32_t capacity)
+{
+    const tandem_state_t *st = &p->st;
+    if (!ring || capacity < TD_HISTORY_SAVED) {
+        return; /* no better than what the saved state holds */
+    }
+    for (uint32_t seq = st->history_next - st->history_count; seq < st->history_next; seq++) {
+        memcpy(ring[seq % capacity], st->history[seq % TD_HISTORY_SAVED], TD_HISTORY_STORED);
+    }
+    p->history_ring = ring;
+    p->history_capacity = capacity;
+    p->history_kept = st->history_count;
+}
+
+uint32_t tandem_history_kept(const tandem_t *p)
+{
+    return kept(p);
 }
 
 /* The record as it is sent: its sequence number goes in after its time. */
 static bool record(const tandem_t *p, uint32_t sequence, uint8_t out[TD_HISTORY_RECORD])
 {
     const tandem_state_t *st = &p->st;
-    if (sequence >= st->history_next || sequence < st->history_next - st->history_count) {
+    if (sequence >= st->history_next || sequence < st->history_next - kept(p)) {
         return false;
     }
-    const uint8_t *slot = st->history[sequence % TD_HISTORY_MAX];
+    const uint8_t *slot = p->history_ring ? p->history_ring[sequence % p->history_capacity]
+                                          : st->history[sequence % TD_HISTORY_SAVED];
     memcpy(out, slot, 6);
     td_put_u32(out + 6, sequence);
     memcpy(out + 10, slot + 6, PAYLOAD);
@@ -258,9 +290,9 @@ void td_history_cannula_filled(tandem_t *p, double units)
 static void history_log_status(tandem_t *p, const td_request_t *rq)
 {
     const tandem_state_t *st = &p->st;
-    TD_REPLY(p, rq, history_log_status_response, HISTORY_LOG_STATUS_RESPONSE, .num_entries = st->history_count,
-             .first_sequence_num = st->history_count ? st->history_next - st->history_count : 0,
-             .last_sequence_num = st->history_count ? st->history_next - 1 : 0);
+    uint32_t n = kept(p);
+    TD_REPLY(p, rq, history_log_status_response, HISTORY_LOG_STATUS_RESPONSE, .num_entries = n,
+             .first_sequence_num = n ? st->history_next - n : 0, .last_sequence_num = n ? st->history_next - 1 : 0);
 }
 
 /* The records up to start_log, number_of_logs of them, newest first: each

@@ -24,7 +24,7 @@ size_t tandem_status_json(tandem_t *p, char *out, size_t cap)
                      "\"timeSinceReset\":%lu,\"reservoir\":%.2f,\"battery\":%u,\"suspended\":%s,"
                      "\"profileRate\":%.3f,\"rate\":%.3f,\"tempActive\":%s,\"tempPercent\":%u,\"tempLeft\":%ld,"
                      "\"bolusActive\":%s,\"bolusTotal\":%.3f,\"bolusDelivered\":%.3f,\"iob\":%.2f,"
-                     "\"controlIq\":%s,\"basalCycle\":%s,\"historyRecords\":%lu,\"workflow\":%u,"
+                     "\"controlIq\":%s,\"basalCycle\":%s,\"historyRecords\":%lu,\"historyKept\":%lu,\"workflow\":%u,"
                      "\"cartridgeReady\":%s,\"cartridgeLoaded\":%s,\"fillButtonDown\":%s,\"alerts\":[",
                      name, st->serial, st->pairing_code, (unsigned)st->pairing_state, yes(st->paired),
                      yes(p->connected), yes(p->authenticated), (unsigned)st->api_major, (unsigned)st->api_minor,
@@ -32,7 +32,8 @@ size_t tandem_status_json(tandem_t *p, char *out, size_t cap)
                      yes(st->suspended), td_profile_rate(p), rate, yes(st->temp_active), (unsigned)st->temp_percent,
                      temp_left, yes(st->bolus_active), st->bolus_total / 1000.0, st->bolus_delivered,
                      td_iob_displayed(p), yes(st->closed_loop), yes(st->basal_cycle),
-                     (unsigned long)(st->history_next ? st->history_next - 1 : 0), (unsigned)c->workflow,
+                     (unsigned long)(st->history_next ? st->history_next - 1 : 0),
+                     (unsigned long)tandem_history_kept(p), (unsigned)c->workflow,
                      yes(c->ready_to_change), yes(c->loaded), yes(c->fill_button_down));
     for (int i = 0; i < st->n_alerts && n > 0 && (size_t)n < cap; i++) {
         n += snprintf(out + n, cap - (size_t)n, "%s{\"category\":%u,\"bit\":%u}", i ? "," : "",

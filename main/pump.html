@@ -949,7 +949,7 @@ function show(p){
   $('ciq').textContent = p.controlIq ? 'on' : 'off';
   $('battery').textContent = p.battery+' %';
   $('alerts').textContent = p.alerts.length ? p.alerts.map(a=>NAMED[a.category+','+a.bit] || (CATEGORY[a.category]+' '+a.bit)).join(', ') : 'nothing';
-  $('history').textContent = p.historyRecords+' records';
+  $('history').textContent = p.historyRecords+' records written, the newest '+p.historyKept+' kept';
   $('workflow').textContent = (WORKFLOW[p.workflow] || p.workflow) + (p.workflow === 1 ? (p.cartridgeLoaded ? ': the new cartridge is in' : p.cartridgeReady ? ': ready for the cartridge' : ': not ready yet') : '');
   $('fill').textContent = p.fillButtonDown ? 'Let go of the fill button' : 'Hold the fill button';
   if(!edited.resIn && document.activeElement!==$('resIn')) $('resIn').value = u(p.reservoir, 1);

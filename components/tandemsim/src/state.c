@@ -73,7 +73,7 @@ bool tandem_state_valid(const tandem_state_t *st)
         st->pairing_state > TD_PAIR_STEP2) {
         return false;
     }
-    if (st->n_profiles > TD_IDP_PROFILES_MAX || st->n_alerts > TD_ALERTS_MAX || st->history_count > TD_HISTORY_MAX ||
+    if (st->n_profiles > TD_IDP_PROFILES_MAX || st->n_alerts > TD_ALERTS_MAX || st->history_count > TD_HISTORY_SAVED ||
         st->history_next <= st->history_count) {
         return false;
     }
