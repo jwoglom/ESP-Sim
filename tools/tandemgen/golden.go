@@ -84,7 +84,8 @@ func transcripts(b *bytes.Buffer) {
 		" * W: a write; D: a disconnection; A: a session with this key; R: the\n" +
 		" * reservoir set, at_ms its milliunits; B: the battery, number its percent;\n" +
 		" * E: the pump raising a notification, chr its td_note_t, number its bit and\n" +
-		" * at_ms a malfunction's fault code; Y: the basal cycle on or off) or something\n" +
+		" * at_ms a malfunction's fault code; Y: the basal cycle on or off; V: at_ms\n" +
+		" * seconds, each the clock a second on and then a tick) or something\n" +
 		" * the pump did in answer to the step before (N: a notification; X: dropped\n" +
 		" * the phone). */\n")
 	b.WriteString("typedef struct {\n    char kind;\n    uint8_t chr;\n    uint16_t number;\n    int64_t at_ms;\n" +
@@ -101,10 +102,24 @@ func transcripts(b *bytes.Buffer) {
 			fmt.Fprintf(b, "    {'%c', %d, %d, %dLL, %s, %d},%s\n", kind, chr, number, at, literal(data), len(data), comment(note))
 			count++
 		}
-		for _, st := range steps {
+		clock := int64(0)
+		for i := 0; i < len(steps); i++ {
+			st := steps[i]
+			// A run of seconds in which the pump did nothing is one step.
+			quiet := 0
+			for j := i; j+1 < len(steps) && quietSecond(steps[j], steps[j+1], clock+int64(quiet+1)*1000); j += 2 {
+				quiet++
+			}
+			if quiet >= 2 {
+				line('V', 0, 0, int64(quiet), nil, "")
+				clock += int64(quiet) * 1000
+				i += 2*quiet - 1
+				continue
+			}
 			at := st.amount
 			if st.kind == 'T' {
 				at = st.at.UnixMilli()
+				clock = at
 			}
 			line(st.kind, st.chr, st.number, at, st.data, st.note)
 			for _, ev := range st.events {
@@ -122,6 +137,12 @@ func transcripts(b *bytes.Buffer) {
 	b.Write(index.Bytes())
 	b.WriteString("};\n")
 	fmt.Fprintf(b, "\nstatic const uint8_t golden_td_session_key[%d] = {%s};\n", len(sessionKey), cBytes(sessionKey))
+}
+
+// quietSecond reports whether two steps are the clock moved on to at (Unix
+// ms) and a tick, with the pump doing nothing at either.
+func quietSecond(clock, tick step, at int64) bool {
+	return clock.kind == 'T' && tick.kind == 'K' && clock.at.UnixMilli() == at && len(clock.events) == 0 && len(tick.events) == 0
 }
 
 func literal(p []byte) string {
