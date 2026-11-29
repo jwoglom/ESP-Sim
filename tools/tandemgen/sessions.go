@@ -589,7 +589,8 @@ var sessions = []session{
 		s.paired()
 		// A percent drains in 6048 seconds: a week from full to empty.
 		s.battery(20)
-		s.advance(6047 * time.Second)
+		s.jump(100*time.Minute, time.Minute)
+		s.advance(47 * time.Second)
 		s.status("CurrentBatteryV1Request", "CurrentBatteryV2Request", "AlertStatusRequest")
 		s.advance(2 * time.Second)
 		s.status("CurrentBatteryV1Request", "CurrentBatteryV2Request", "AlertStatusRequest")
