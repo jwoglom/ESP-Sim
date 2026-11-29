@@ -311,6 +311,12 @@ static void test_sessions_against_faketandem(void)
             case 'K':
                 tandem_tick(&board.pump);
                 break;
+            case 'V':
+                for (int64_t second = 0; second < st->at_ms; second++) {
+                    board.now_ms += 1000;
+                    tandem_tick(&board.pump);
+                }
+                break;
             case 'C':
                 CHECK(tandem_on_connect(&board.pump, st->number));
                 break;

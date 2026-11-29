@@ -5,3 +5,6 @@ idf_component_register(
     INCLUDE_DIRS include
     PRIV_REQUIRES mbedtls
 )
+# What the pump reports of a dose is worked out in doubles, step for step as
+# faketandem does: a fused multiply-add would round one of those steps apart.
+target_compile_options(${COMPONENT_LIB} PRIVATE -ffp-contract=off)

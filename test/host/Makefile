@@ -89,7 +89,7 @@ screen_tests: test_screen.c ../../main/screen.c ../../main/screen.h test.h
 # the signatures.
 #   make -C test/host tandem
 TANDEM := ../../components/tandemsim
-TANDEM_CFLAGS := -O1 -g -fsanitize=address,undefined -std=c11 -D_DEFAULT_SOURCE $(WARN) -I$(TANDEM)/include -I. -I$(MBED)/include
+TANDEM_CFLAGS := -O1 -g -fsanitize=address,undefined -ffp-contract=off -std=c11 -D_DEFAULT_SOURCE $(WARN) -I$(TANDEM)/include -I. -I$(MBED)/include
 
 tandem: tandem_tests
 	./tandem_tests
