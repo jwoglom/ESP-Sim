@@ -1458,6 +1458,7 @@ typedef struct {
     bool enabled;
     uint16_t weight_lbs;
     int8_t total_daily_insulin_units;
+    int8_t change_bitmask_raw;
 } td_change_control_iq_settings_request_t;
 static inline bool td_change_control_iq_settings_request_parse(const uint8_t *c, size_t n, td_change_control_iq_settings_request_t *m)
 {
@@ -1467,6 +1468,7 @@ static inline bool td_change_control_iq_settings_request_parse(const uint8_t *c,
     m->enabled = c[0] == 1;
     m->weight_lbs = td_u16(c + 1);
     m->total_daily_insulin_units = (int8_t)c[4];
+    m->change_bitmask_raw = (int8_t)c[5];
     return true;
 }
 static inline size_t td_change_control_iq_settings_request_encode(const td_change_control_iq_settings_request_t *m, uint8_t *c)
@@ -1475,6 +1477,7 @@ static inline size_t td_change_control_iq_settings_request_encode(const td_chang
     c[0] = m->enabled ? 1 : 0;
     td_put_u16(c + 1, m->weight_lbs);
     c[4] = (uint8_t)m->total_daily_insulin_units;
+    c[5] = (uint8_t)m->change_bitmask_raw;
     return 6;
 }
 
@@ -5103,7 +5106,7 @@ static inline size_t td_set_site_change_reminder_response_encode(const td_set_si
 typedef struct {
     int8_t slot;
     uint8_t raw_schedule[6];
-    int8_t flag;
+    uint8_t flag;
 } td_set_sleep_schedule_request_t;
 static inline bool td_set_sleep_schedule_request_parse(const uint8_t *c, size_t n, td_set_sleep_schedule_request_t *m)
 {
@@ -5112,7 +5115,7 @@ static inline bool td_set_sleep_schedule_request_parse(const uint8_t *c, size_t 
     }
     m->slot = (int8_t)c[0];
     memcpy(m->raw_schedule, c + 1, 6);
-    m->flag = (int8_t)c[7];
+    m->flag = c[7];
     return true;
 }
 static inline size_t td_set_sleep_schedule_request_encode(const td_set_sleep_schedule_request_t *m, uint8_t *c)

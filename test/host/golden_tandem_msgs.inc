@@ -1291,24 +1291,26 @@
     CHECK(!td_cgm_support_package_status_response_parse(c, sizeof c - 1, &m));
 }
 { /* ChangeControlIQSettingsRequest */
-    static const uint8_t c[6] = {0x00,0xd9,0x48,0x00,0x4c,0x00};
+    static const uint8_t c[6] = {0x00,0xd9,0x48,0x00,0x4c,0x28};
     td_change_control_iq_settings_request_t m;
     CHECK(td_change_control_iq_settings_request_parse(c, sizeof c, &m));
     CHECK(m.enabled == false);
     CHECK(m.weight_lbs == 18649U);
     CHECK(m.total_daily_insulin_units == 76);
+    CHECK(m.change_bitmask_raw == 40);
     uint8_t out[6];
     CHECK(td_change_control_iq_settings_request_encode(&m, out) == sizeof c);
     CHECK_BYTES(out, sizeof out, c, sizeof c);
     CHECK(!td_change_control_iq_settings_request_parse(c, sizeof c - 1, &m));
 }
 { /* ChangeControlIQSettingsRequest */
-    static const uint8_t c[6] = {0x00,0x01,0x00,0x00,0x03,0x00};
+    static const uint8_t c[6] = {0x00,0x01,0x00,0x00,0x03,0x01};
     td_change_control_iq_settings_request_t m;
     CHECK(td_change_control_iq_settings_request_parse(c, sizeof c, &m));
     CHECK(m.enabled == false);
     CHECK(m.weight_lbs == 1U);
     CHECK(m.total_daily_insulin_units == 3);
+    CHECK(m.change_bitmask_raw == 1);
     uint8_t out[6];
     CHECK(td_change_control_iq_settings_request_encode(&m, out) == sizeof c);
     CHECK_BYTES(out, sizeof out, c, sizeof c);
@@ -1321,6 +1323,7 @@
     CHECK(m.enabled == false);
     CHECK(m.weight_lbs == 259U);
     CHECK(m.total_daily_insulin_units == 2);
+    CHECK(m.change_bitmask_raw == 0);
     uint8_t out[6];
     CHECK(td_change_control_iq_settings_request_encode(&m, out) == sizeof c);
     CHECK_BYTES(out, sizeof out, c, sizeof c);
@@ -5637,7 +5640,7 @@
     CHECK(td_set_sleep_schedule_request_parse(c, sizeof c, &m));
     CHECK(m.slot == 80);
     CHECK(memcmp(m.raw_schedule, (const uint8_t[]){0xf2,0x28,0xe8,0x4a,0x58,0x55}, 6) == 0);
-    CHECK(m.flag == 22);
+    CHECK(m.flag == 22U);
     uint8_t out[8];
     CHECK(td_set_sleep_schedule_request_encode(&m, out) == sizeof c);
     CHECK_BYTES(out, sizeof out, c, sizeof c);
@@ -5649,7 +5652,7 @@
     CHECK(td_set_sleep_schedule_request_parse(c, sizeof c, &m));
     CHECK(m.slot == 1);
     CHECK(memcmp(m.raw_schedule, (const uint8_t[]){0x00,0x00,0x02,0x03,0x03,0x00}, 6) == 0);
-    CHECK(m.flag == 2);
+    CHECK(m.flag == 2U);
     uint8_t out[8];
     CHECK(td_set_sleep_schedule_request_encode(&m, out) == sizeof c);
     CHECK_BYTES(out, sizeof out, c, sizeof c);
@@ -5661,7 +5664,7 @@
     CHECK(td_set_sleep_schedule_request_parse(c, sizeof c, &m));
     CHECK(m.slot == 2);
     CHECK(memcmp(m.raw_schedule, (const uint8_t[]){0x02,0x00,0x00,0x01,0x00,0x03}, 6) == 0);
-    CHECK(m.flag == 0);
+    CHECK(m.flag == 0U);
     uint8_t out[8];
     CHECK(td_set_sleep_schedule_request_encode(&m, out) == sizeof c);
     CHECK_BYTES(out, sizeof out, c, sizeof c);
