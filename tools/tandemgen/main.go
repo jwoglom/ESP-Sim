@@ -30,10 +30,15 @@ import (
 func main() {
 	root := flag.String("root", "../..", "the ESP-Sim checkout")
 	checkBinary := flag.String("check", "", "instead of generating, check the C pump at this path (test/host/tandem_stdio) against faketandem")
+	showSession := flag.String("show", "", "instead of generating, print this session as faketandem answers it")
 	flag.Parse()
 	log.SetOutput(func(log.Level, string) {}) // faketandem's own log: what it refuses is the scripts' doing
 	if *checkBinary != "" {
 		check(*checkBinary)
+		return
+	}
+	if *showSession != "" {
+		show(*showSession)
 		return
 	}
 

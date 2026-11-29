@@ -69,6 +69,10 @@ type pump interface {
 	write(chr int, data []byte) []event
 	disconnect() []event
 	key(k []byte) []event
+	reservoir(milliunits int64) []event
+	battery(percent int) []event
+	raise(category, bit int, fault uint32) []event
+	basalCycle(on bool) []event
 	close()
 }
 
@@ -99,7 +103,10 @@ func (g *goPump) Advertise(bluetooth.PairingState) {}
 func newGoPump(start time.Time) *goPump {
 	g := &goPump{}
 	g.state = state.NewPumpState()
-	g.manual = state.NewManualClock(start)
+	// Frozen: a manual clock that runs counts the real nanoseconds since it
+	// was last set, and a bolus's progress and the time since reset would
+	// round one way or the other by them.
+	g.manual = state.NewFrozenClock(start)
 	g.state.SetClock(g.manual)
 	g.state.SetPumpTimeZone(time.UTC)
 	g.state.Reservoir.LastFill = start
@@ -159,6 +166,32 @@ func (g *goPump) disconnect() []event {
 
 func (g *goPump) key(k []byte) []event {
 	g.state.SetAuthenticated(k)
+	return g.take()
+}
+
+func (g *goPump) reservoir(milliunits int64) []event {
+	g.state.SetReservoirLevel(float64(milliunits) / 1000)
+	return g.take()
+}
+
+func (g *goPump) battery(percent int) []event {
+	g.state.SetBatteryLevel(percent)
+	return g.take()
+}
+
+// raise is what faketandem's harness does for POST /api/state/alert and its kin.
+func (g *goPump) raise(category, bit int, fault uint32) []event {
+	raised, ok := g.state.RaiseNotification(state.Alert{
+		Type: state.AlertNotification, Category: state.NotificationCategory(category), Bit: uint(bit), FaultID: fault,
+	}, "harness")
+	if ok {
+		_ = g.emu.Router.GetQualifyingEventsNotifier().NotifyAlert(raised)
+	}
+	return g.take()
+}
+
+func (g *goPump) basalCycle(on bool) []event {
+	g.state.SetBasalCycleEnabled(on)
 	return g.take()
 }
 
@@ -264,6 +297,30 @@ func (c *cPump) disconnect() []event {
 
 func (c *cPump) key(k []byte) []event {
 	ev, _ := c.run("key %x", k)
+	return ev
+}
+
+func (c *cPump) reservoir(milliunits int64) []event {
+	ev, _ := c.run("reservoir %d", milliunits)
+	return ev
+}
+
+func (c *cPump) battery(percent int) []event {
+	ev, _ := c.run("battery %d", percent)
+	return ev
+}
+
+func (c *cPump) raise(category, bit int, fault uint32) []event {
+	ev, _ := c.run("raise %d %d %d", category, bit, fault)
+	return ev
+}
+
+func (c *cPump) basalCycle(on bool) []event {
+	n := 0
+	if on {
+		n = 1
+	}
+	ev, _ := c.run("basalcycle %d", n)
 	return ev
 }
 

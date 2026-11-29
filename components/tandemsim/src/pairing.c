@@ -184,7 +184,16 @@ static void jpake_4(tandem_t *p, const td_request_t *rq)
     tandem_set_authenticated(p, key, sizeof key);
 }
 
+/* The 16-character challenge of older firmware is not here: its requests
+ * go unanswered. */
+static void legacy_challenge(tandem_t *p, const td_request_t *rq)
+{
+    td_log(p, "%s: this pump pairs by its six digits only", td_msg_table[rq->id].name);
+}
+
 const td_handler_t td_handlers_pairing[] = {
+    {TD_CENTRAL_CHALLENGE_REQUEST, false, legacy_challenge},
+    {TD_PUMP_CHALLENGE_REQUEST, false, legacy_challenge},
     {TD_JPAKE1A_REQUEST, false, jpake_1a},
     {TD_JPAKE1B_REQUEST, false, jpake_1b},
     {TD_JPAKE2_REQUEST, false, jpake_2},

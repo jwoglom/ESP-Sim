@@ -7,14 +7,16 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/jwoglom/faketandem/pkg/protocol"
 	"github.com/jwoglom/faketandem/pkg/pumpx2/messages"
 )
 
 // A step is one thing a script did to a pump, and what the pump did back.
 type step struct {
-	kind   byte // T clock, K tick, C connect, S subscribe, W write, D disconnect, A session key
+	kind   byte // T clock, K tick, C connect, S subscribe, W write, D disconnect, A session key, and the control panel's: R reservoir, B battery, E raise, Y basal cycle
 	chr    int
-	number int // the MTU of a connect, 1 or 0 of a subscribe
+	number int // the MTU of a connect, 1 or 0 of a subscribe or the basal cycle, a battery's percent, a raised bit
+	amount int64 // a reservoir's milliunits, a malfunction's fault code
 	at     time.Time
 	data   []byte
 	note   string
@@ -68,6 +70,32 @@ func (s *script) disconnect() { s.record(step{kind: 'D', events: s.p.disconnect(
 
 func (s *script) key(k []byte) { s.record(step{kind: 'A', data: k, events: s.p.key(k)}) }
 
+// The control panel: what a pump's user, or the pump itself, does to it.
+
+// reservoir sets what the reservoir holds, in milliunits.
+func (s *script) reservoir(milliunits int64) {
+	s.record(step{kind: 'R', amount: milliunits, events: s.p.reservoir(milliunits)})
+}
+
+func (s *script) battery(percent int) {
+	s.record(step{kind: 'B', number: percent, events: s.p.battery(percent)})
+}
+
+// raise has the pump raise a notification: category is td_note_t's (1
+// reminder, 2 alert, 3 alarm, 4 CGM alert, 5 malfunction, with its fault code).
+func (s *script) raise(category, bit int, fault uint32) {
+	s.record(step{kind: 'E', chr: category, number: bit, amount: int64(fault), events: s.p.raise(category, bit, fault)})
+}
+
+// basalCycle turns the five-minute basal cycle and its history records on or off.
+func (s *script) basalCycle(on bool) {
+	n := 0
+	if on {
+		n = 1
+	}
+	s.record(step{kind: 'Y', number: n, events: s.p.basalCycle(on)})
+}
+
 // raw writes bytes as they are.
 func (s *script) raw(chr int, note string, data []byte) {
 	s.record(step{kind: 'W', chr: chr, data: data, note: note, events: s.p.write(chr, data)})
@@ -78,6 +106,31 @@ func (s *script) raw(chr int, note string, data []byte) {
 func (s *script) request(chr int, name string, params map[string]interface{}) {
 	s.tx = (s.tx + 1) % 256
 	for _, fragment := range encodeRequest(s.tx, name, params, s.mtu) {
+		s.raw(chr, name, fragment)
+	}
+}
+
+// cargo writes a request with these bytes as its cargo, whatever its message
+// would make of them: for requests faketandem's own types cannot build by
+// field (or refuse to), and for cargo of the wrong length.
+func (s *script) cargo(chr int, name string, cargo []byte) {
+	c, ok := messages.ClassByName(name)
+	if !ok {
+		fail(fmt.Errorf("no message %s", name))
+	}
+	s.tx = (s.tx + 1) % 256
+	chunk := 18
+	if s.mtu > 23 {
+		chunk = s.mtu - 5
+	}
+	fragments, err := protocol.EncodeMessage(protocol.MessageSpec{
+		Opcode: uint8(c.Props.OpCode), TxID: uint8(s.tx), Cargo: cargo, Signed: c.Props.Signed,
+		AuthKey: sessionKey, MaxChunkPayload: chunk,
+	})
+	if err != nil {
+		fail(fmt.Errorf("encoding %s: %w", name, err))
+	}
+	for _, fragment := range fragments {
 		s.raw(chr, name, fragment)
 	}
 }
@@ -150,6 +203,14 @@ func describeStep(st step) string {
 		return "disconnect"
 	case 'A':
 		return "session key"
+	case 'R':
+		return fmt.Sprintf("reservoir %d mU", st.amount)
+	case 'B':
+		return fmt.Sprintf("battery %d%%", st.number)
+	case 'E':
+		return fmt.Sprintf("raise %d bit %d", st.chr, st.number)
+	case 'Y':
+		return fmt.Sprintf("basal cycle %d", st.number)
 	}
 	return string(st.kind)
 }

@@ -194,7 +194,7 @@ static struct {
     tandem_t pump;
     int64_t now_ms;
     uint32_t seed;
-    sent_t sent[64];
+    sent_t sent[1024];
     int n_sent, taken;
     int drops, saves;
     tandem_state_t saved;
@@ -289,9 +289,24 @@ static void test_sessions_against_faketandem(void)
             case 'T':
                 board.now_ms = st->at_ms;
                 if (!started) {
-                    board.pump.started_ms = st->at_ms;
+                    /* The pump starts at the first clock. */
+                    tandem_state_t fresh;
+                    tandem_state_default(&fresh);
+                    tandem_init(&board.pump, &fresh, &board_io);
                     started = true;
                 }
+                break;
+            case 'R':
+                tandem_set_reservoir(&board.pump, (double)st->at_ms / 1000);
+                break;
+            case 'B':
+                tandem_set_battery(&board.pump, st->number);
+                break;
+            case 'E':
+                tandem_raise(&board.pump, (td_note_t)st->chr, (uint8_t)st->number, (uint32_t)st->at_ms);
+                break;
+            case 'Y':
+                tandem_set_basal_cycle(&board.pump, st->number != 0);
                 break;
             case 'K':
                 tandem_tick(&board.pump);

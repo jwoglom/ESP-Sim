@@ -14,6 +14,10 @@
  *   code <six digits>
  *   pairing <0-3>            the pairing state
  *   seed <n>                 the random numbers' seed
+ *   reservoir <milliunits>   what the reservoir holds
+ *   battery <percent>
+ *   raise <td_note_t> <bit> <fault code>   the pump raises a notification
+ *   basalcycle <0|1>         the five-minute basal cycle
  * and the pump's lines:
  *   notify <chr> <hex>
  *   dropped                  the pump ended the connection
@@ -31,6 +35,7 @@ static tandem_t pump;
 static int64_t now_ms = 1767225600000LL; /* 2026-01-01T00:00:00Z */
 static uint32_t seed = 1;
 static bool dropping;
+static bool started;
 
 static int64_t io_now(void *ctx)
 {
@@ -91,7 +96,7 @@ static size_t unhex(const char *h, uint8_t *out, size_t cap)
 
 int main(void)
 {
-    tandem_state_t st;
+    static tandem_state_t st;
     tandem_state_default(&st);
     tandem_init(&pump, &st, &io);
 
@@ -102,11 +107,13 @@ int main(void)
         long long t = 0;
         uint8_t bytes[600];
         if (sscanf(line, "clock %lld", &t) == 1) {
-            /* The pump has not run yet: its time since reset counts from the first clock. */
-            if (pump.started_ms == now_ms && !pump.connected) {
-                pump.started_ms = t;
-            }
+            /* The pump has not run yet: it starts at the first clock. */
+            bool first = !started;
+            started = true;
             now_ms = t;
+            if (first) {
+                tandem_init(&pump, &st, &io);
+            }
         } else if (strncmp(line, "tick", 4) == 0) {
             tandem_tick(&pump);
         } else if (sscanf(line, "connect %d", &a) == 1) {
@@ -131,6 +138,14 @@ int main(void)
             tandem_set_pairing_state(&pump, (td_pairing_state_t)a);
         } else if (sscanf(line, "seed %d", &a) == 1) {
             seed = (uint32_t)a;
+        } else if (sscanf(line, "reservoir %lld", &t) == 1) {
+            tandem_set_reservoir(&pump, (double)t / 1000);
+        } else if (sscanf(line, "battery %d", &a) == 1) {
+            tandem_set_battery(&pump, a);
+        } else if (sscanf(line, "raise %d %d %lld", &a, &b, &t) == 3) {
+            tandem_raise(&pump, (td_note_t)a, (uint8_t)b, (uint32_t)t);
+        } else if (sscanf(line, "basalcycle %d", &a) == 1) {
+            tandem_set_basal_cycle(&pump, a != 0);
         } else {
             puts("log unknown command");
         }

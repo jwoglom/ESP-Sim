@@ -4,6 +4,7 @@
 #   components/tandemsim/include/tandem_msgs.h, components/tandemsim/src/tandem_msgs.c
 #   test/host/golden_tandem.h, test/host/golden_tandem_msgs.inc
 # With -check it generates nothing: it runs the C pump against faketandem, live.
+# With -show <session> it prints that session as faketandem answers it.
 # Clones faketandem at the commit below into .cache/faketandem (ignored by
 # git). FAKETANDEM_DIR=<checkout> uses that checkout instead, as it is.
 set -eu
@@ -32,6 +33,8 @@ if [ "${1:-}" = "-check" ]; then
     # own client pair with it and compares its answers with faketandem's.
     make -s -C "$ROOT/test/host" tandem_stdio
     go run . -check "$ROOT/test/host/tandem_stdio"
+elif [ "${1:-}" = "-show" ]; then
+    go run . -show "$2"
 else
     go run . -root "$ROOT"
 fi
