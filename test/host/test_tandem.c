@@ -686,7 +686,7 @@ static void test_state(void)
     CHECK(board.pump.st.reservoir < saved.reservoir && board.pump.st.reservoir > saved.reservoir - 0.01);
 }
 
-/* More records than the ring holds: the oldest are gone, the numbers go on. */
+/* More records than the pump saves, with no ring given: the oldest are gone, the numbers go on. */
 static void test_history_ring(void)
 {
     board_start(NULL);
@@ -726,6 +726,55 @@ static void test_history_ring(void)
     CHECK(answered(TD_HISTORY_LOG_STATUS_REQUEST, NULL, 0, BYTES(96, 0, 0, 0, 25, 0, 0, 0, 120, 0, 0, 0)));
     phone_request(TD_SUSPEND_PUMPING_REQUEST, NULL, 0);
     CHECK(answered(TD_HISTORY_LOG_STATUS_REQUEST, NULL, 0, BYTES(96, 0, 0, 0, 26, 0, 0, 0, 121, 0, 0, 0)));
+}
+
+/* With a ring from the platform the pump keeps as many records as it holds;
+ * a restart starts the ring again from the ones that were saved. */
+static void test_history_ring_from_the_platform(void)
+{
+    enum { CAPACITY = 300 };
+    static uint8_t ring[CAPACITY][TD_HISTORY_STORED], small[TD_HISTORY_SAVED - 1][TD_HISTORY_STORED];
+    board_start(NULL);
+    tandem_history_ring(&board.pump, small, TD_HISTORY_SAVED - 1); /* less than it saves: no use */
+    CHECK(board.pump.history_ring == NULL);
+    tandem_history_ring(&board.pump, ring, CAPACITY);
+    board_pair();
+    for (int i = 0; i < 200; i++) {
+        phone_request(TD_SUSPEND_PUMPING_REQUEST, NULL, 0);
+        phone_request(TD_RESUME_PUMPING_REQUEST, NULL, 0);
+    }
+    /* 400 written, the newest 300 kept: 101 to 400. */
+    CHECK(tandem_history_kept(&board.pump) == CAPACITY);
+    CHECK(answered(TD_HISTORY_LOG_STATUS_REQUEST, NULL, 0, BYTES(0x2c, 1, 0, 0, 101, 0, 0, 0, 0x90, 1, 0, 0)));
+    uint8_t tx = phone_request(TD_HISTORY_LOG_REQUEST, BYTES(103, 0, 0, 0, 5));
+    CHECK(heard_message(TD_HISTORY_LOG_RESPONSE, tx, BYTES(0, 1)));
+    for (uint32_t seq = 103; seq >= 101; seq--) {
+        heard_t h;
+        CHECK(heard(&h) && h.chr == TD_CHR_HISTORY_LOG && td_u32(h.cargo + 8) == seq);
+        CHECK(td_u16(h.cargo + 2) == (seq % 2 ? 11 : 12));
+    }
+    CHECK(heard_nothing()); /* 100 and 99 have left the ring */
+
+    /* After a restart: the 96 that were saved, and the ring fills again from there. */
+    seconds_pass(1);
+    tandem_state_t saved = board.saved;
+    board_start(&saved);
+    memset(ring, 0xee, sizeof ring);
+    tandem_history_ring(&board.pump, ring, CAPACITY);
+    board_pair();
+    CHECK(tandem_history_kept(&board.pump) == TD_HISTORY_SAVED);
+    CHECK(answered(TD_HISTORY_LOG_STATUS_REQUEST, NULL, 0, BYTES(96, 0, 0, 0, 0x31, 1, 0, 0, 0x90, 1, 0, 0)));
+    tx = phone_request(TD_HISTORY_LOG_REQUEST, BYTES(0x31, 1, 0, 0, 2));
+    CHECK(heard_message(TD_HISTORY_LOG_RESPONSE, tx, BYTES(0, 1)));
+    heard_t h;
+    CHECK(heard(&h) && td_u32(h.cargo + 8) == 305 && td_u16(h.cargo + 2) == 11);
+    CHECK(heard_nothing());
+    for (int i = 0; i < 5; i++) {
+        phone_request(TD_SUSPEND_PUMPING_REQUEST, NULL, 0);
+        phone_request(TD_RESUME_PUMPING_REQUEST, NULL, 0);
+    }
+    CHECK(tandem_history_kept(&board.pump) == TD_HISTORY_SAVED + 10);
+    CHECK(answered(TD_HISTORY_LOG_STATUS_REQUEST, NULL, 0, BYTES(106, 0, 0, 0, 0x31, 1, 0, 0, 0x9a, 1, 0, 0)));
 }
 
 /* Changing the cartridge, as faketandem's pkg/handler/procedures.go times
@@ -893,6 +942,7 @@ int main(void)
     test_pairing_refuses_a_wrong_code();
     test_state();
     test_history_ring();
+    test_history_ring_from_the_platform();
     test_cartridge_change();
 
     test_panel_status();

@@ -694,8 +694,11 @@ controlX2 (pumpX2) and Loop and Trio (TandemKit).
 
 Where it parts from faketandem:
 
-- The history log keeps its newest 96 records, to fit in flash; sequence
-  numbers go on counting. faketandem keeps them all.
+- The history log keeps its newest 1,024 records in memory (22 KB, taken
+  only while the board is a Tandem pump; `ESPSIM_TANDEM_HISTORY` in
+  `idf.py menuconfig`): with five-minute basal records on, about three and a
+  half days. Sequence numbers go on counting. The newest 96 are also saved to
+  flash and are what the pump has after a restart. faketandem keeps them all.
 - Insulin on board is not saved: after a restart it starts from nothing.
 - The timed steps of a cartridge change fall due on the pump's once-a-second
   tick, so each can be up to a second later than faketandem's.

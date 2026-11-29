@@ -25,7 +25,15 @@
 
 static const char *TAG = "tandem";
 
-static tandem_t pump;
+/* An sdkconfig from before the option has no value for it until the next configure. */
+#ifndef CONFIG_ESPSIM_TANDEM_HISTORY
+#define CONFIG_ESPSIM_TANDEM_HISTORY 1024
+#endif
+
+/* Made when the board is a Tandem pump, and only then: as any other pump the
+ * board keeps this memory. */
+static tandem_t *pump;
+static uint8_t (*history)[TD_HISTORY_STORED];
 static SemaphoreHandle_t mu;
 
 #define LOCKED(stmt)                       \
@@ -87,30 +95,30 @@ static const tandem_io_t io = {
 static void advertise(void)
 {
     char name[24];
-    tandem_name(&pump.st, name);
-    ble_tandem_advertise((td_pairing_state_t)pump.st.pairing_state, name);
+    tandem_name(&pump->st, name);
+    ble_tandem_advertise((td_pairing_state_t)pump->st.pairing_state, name);
 }
 
 static void handle(const tandem_ev_t *ev)
 {
     switch (ev->type) {
     case TANDEM_EV_CONNECTED:
-        if (!tandem_on_connect(&pump, ev->number)) {
+        if (!tandem_on_connect(pump, ev->number)) {
             ESP_LOGW(TAG, "the pump is taking no connection: dropping the phone");
             ble_tandem_disconnect();
         }
         break;
     case TANDEM_EV_DISCONNECTED:
-        tandem_on_disconnect(&pump);
+        tandem_on_disconnect(pump);
         break;
     case TANDEM_EV_MTU:
-        tandem_on_mtu(&pump, ev->number);
+        tandem_on_mtu(pump, ev->number);
         break;
     case TANDEM_EV_SUBSCRIBE:
-        tandem_on_subscribe(&pump, (td_chr_t)ev->chr, ev->number != 0);
+        tandem_on_subscribe(pump, (td_chr_t)ev->chr, ev->number != 0);
         break;
     case TANDEM_EV_WRITE:
-        tandem_on_write(&pump, (td_chr_t)ev->chr, ev->data, ev->len);
+        tandem_on_write(pump, (td_chr_t)ev->chr, ev->data, ev->len);
         break;
     }
 }
@@ -127,30 +135,51 @@ static void tandem_task(void *arg)
         }
         if (xTaskGetTickCount() - last_tick >= pdMS_TO_TICKS(1000)) {
             last_tick = xTaskGetTickCount();
-            LOCKED(tandem_tick(&pump));
+            LOCKED(tandem_tick(pump));
         }
     }
 }
 
 const tandem_state_t *tandem_app_state(void)
 {
-    return &pump.st;
+    return &pump->st;
+}
+
+/* (Re)starts the pump from st, with its history ring. */
+static void start_pump(const tandem_state_t *st)
+{
+    tandem_init(pump, st, &io);
+    tandem_history_ring(pump, history, CONFIG_ESPSIM_TANDEM_HISTORY);
 }
 
 void tandem_app_start(void)
 {
+    pump = calloc(1, sizeof *pump);
+    tandem_state_t *st = malloc(sizeof *st);
+    if (!pump || !st) {
+        ESP_LOGE(TAG, "no memory for the Tandem pump");
+        abort();
+    }
+    /* The history log's ring. Without it the pump keeps only the records it saves. */
+    history = calloc(CONFIG_ESPSIM_TANDEM_HISTORY, sizeof *history);
+    if (!history) {
+        ESP_LOGW(TAG, "no memory for %d history records: keeping the newest %d", CONFIG_ESPSIM_TANDEM_HISTORY,
+                 TD_HISTORY_SAVED);
+    }
     mu = xSemaphoreCreateMutex();
-    static tandem_state_t st;
-    if (!store_load_tandem(&st)) {
-        tandem_state_fresh(&st, &io);
-        store_save_tandem(NULL, &st);
+    if (!store_load_tandem(st)) {
+        tandem_state_fresh(st, &io);
+        store_save_tandem(NULL, st);
         ESP_LOGI(TAG, "a new Tandem pump");
     }
-    tandem_init(&pump, &st, &io);
+    start_pump(st);
+    free(st);
     char name[24];
-    tandem_name(&pump.st, name);
-    ESP_LOGW(TAG, "simulating %s, serial %s: delivers nothing, for test phones only", name, pump.st.serial);
-    ESP_LOGW(TAG, "pairing code %s%s", pump.st.pairing_code, pump.st.paired ? " (a phone has paired)" : "");
+    tandem_name(&pump->st, name);
+    ESP_LOGW(TAG, "simulating %s, serial %s: delivers nothing, for test phones only", name, pump->st.serial);
+    ESP_LOGW(TAG, "pairing code %s%s", pump->st.pairing_code, pump->st.paired ? " (a phone has paired)" : "");
+    ESP_LOGI(TAG, "history: %lu records kept, room for %d", (unsigned long)tandem_history_kept(pump),
+             history ? CONFIG_ESPSIM_TANDEM_HISTORY : TD_HISTORY_SAVED);
     /* The pairing's elliptic-curve arithmetic runs on this stack. */
     xTaskCreatePinnedToCore(tandem_task, "tandem", 12288, NULL, 5, NULL, tskNO_AFFINITY);
 }
@@ -213,7 +242,7 @@ size_t tandem_app_status_json(char *out, size_t cap)
         return 0;
     }
     size_t n;
-    LOCKED(n = tandem_status_json(&pump, out, cap));
+    LOCKED(n = tandem_status_json(pump, out, cap));
     return n;
 }
 
@@ -284,7 +313,7 @@ const char *tandem_app_command(const char *body)
             return "code is six digits";
         }
         LOCKED({
-            if (!tandem_set_pairing_code(&pump, code)) {
+            if (!tandem_set_pairing_code(pump, code)) {
                 err = "code is six digits";
             }
         });
@@ -293,21 +322,26 @@ const char *tandem_app_command(const char *body)
             return "state is 0 (not discoverable), 1 (discoverable), 2 or 3 (pairing)";
         }
         LOCKED({
-            tandem_set_pairing_state(&pump, (td_pairing_state_t)v);
+            tandem_set_pairing_state(pump, (td_pairing_state_t)v);
             advertise();
         });
     } else if (strcmp(cmd, "tandemForget") == 0) {
-        LOCKED(tandem_forget_pairing(&pump));
+        LOCKED(tandem_forget_pairing(pump));
     } else if (strcmp(cmd, "tandemNew") == 0) {
         LOCKED({
-            if (pump.connected) {
+            if (pump->connected) {
                 ble_tandem_disconnect();
-                tandem_on_disconnect(&pump);
+                tandem_on_disconnect(pump);
             }
-            static tandem_state_t st;
-            tandem_state_fresh(&st, &io);
-            tandem_init(&pump, &st, &io);
-            store_save_tandem(NULL, &pump.st);
+            tandem_state_t *st = malloc(sizeof *st);
+            if (st) {
+                tandem_state_fresh(st, &io);
+                start_pump(st);
+                free(st);
+                store_save_tandem(NULL, &pump->st);
+            } else {
+                err = "no memory to make a new pump";
+            }
             advertise();
         });
         ESP_LOGI(TAG, "a new Tandem pump");
@@ -316,18 +350,18 @@ const char *tandem_app_command(const char *body)
         if (!json_double(body, "units", &units) || units < 0 || units > 300) {
             return "units is 0 to 300";
         }
-        LOCKED(tandem_set_reservoir(&pump, units));
+        LOCKED(tandem_set_reservoir(pump, units));
     } else if (strcmp(cmd, "tandemBattery") == 0) {
         if (!json_number(body, "percent", &v) || v < 0 || v > 100) {
             return "percent is 0 to 100";
         }
-        LOCKED(tandem_set_battery(&pump, (int)v));
+        LOCKED(tandem_set_battery(pump, (int)v));
     } else if (strcmp(cmd, "tandemBasalCycle") == 0) {
         bool on;
         if (!json_flag(body, "on", &on)) {
             return "on is true or false";
         }
-        LOCKED(tandem_set_basal_cycle(&pump, on));
+        LOCKED(tandem_set_basal_cycle(pump, on));
     } else if (strcmp(cmd, "tandemRaise") == 0) {
         long category, bit, fault = 0;
         if (!json_number(body, "category", &category) || category < TD_NOTE_REMINDER ||
@@ -336,7 +370,7 @@ const char *tandem_app_command(const char *body)
         }
         json_number(body, "fault", &fault);
         LOCKED({
-            if (!tandem_raise(&pump, (td_note_t)category, (uint8_t)bit, (uint32_t)fault)) {
+            if (!tandem_raise(pump, (td_note_t)category, (uint8_t)bit, (uint32_t)fault)) {
                 err = "the pump is already showing that, or is showing as many as it keeps";
             }
         });
@@ -346,7 +380,7 @@ const char *tandem_app_command(const char *body)
             return "units is what the new cartridge holds";
         }
         LOCKED({
-            if (!tandem_cartridge_insert(&pump, units)) {
+            if (!tandem_cartridge_insert(pump, units)) {
                 err = "the pump is not waiting for a cartridge: start the change in the app, and wait for it to be ready";
             }
         });
@@ -356,7 +390,7 @@ const char *tandem_app_command(const char *body)
             return "down is true or false";
         }
         LOCKED({
-            if (!tandem_fill_tubing_button(&pump, down)) {
+            if (!tandem_fill_tubing_button(pump, down)) {
                 err = "the pump is not filling its tubing: start that in the app";
             }
         });
