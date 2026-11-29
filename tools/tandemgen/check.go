@@ -9,6 +9,7 @@ import (
 
 	"github.com/jwoglom/faketandem/pkg/jpake"
 	"github.com/jwoglom/faketandem/pkg/protocol"
+	"github.com/jwoglom/faketandem/pkg/pumpx2/messages"
 )
 
 // check runs against the C pump (test/host/tandem_stdio): faketandem's own
@@ -192,4 +193,53 @@ func checkPairing(binary string) []string {
 		c.disconnect()
 	}
 	return problems
+}
+
+// show prints a session as faketandem answers it, each message put back
+// together and named: for reading what a script exercises.
+func show(name string) {
+	for _, se := range sessions {
+		if se.name != name {
+			continue
+		}
+		g := newGoPump(sessionStart)
+		defer g.close()
+		ticks := 0
+		for i, st := range runSession(se, g) {
+			if (st.kind == 'T' || st.kind == 'K') && len(st.events) == 0 {
+				ticks++
+				continue
+			}
+			if ticks > 0 {
+				fmt.Printf("      ... %d quiet clock steps and ticks\n", ticks)
+				ticks = 0
+			}
+			fmt.Printf("%4d  %s\n", i, describeStep(st))
+			var body []byte
+			for _, ev := range st.events {
+				switch {
+				case ev.dropped:
+					fmt.Println("        dropped the phone")
+				case ev.chr == chrQualifyingEvents:
+					fmt.Printf("        qualifying event %x\n", ev.data)
+				default:
+					body = append(body, ev.data[2:]...)
+					if ev.data[0] == 0 {
+						fmt.Printf("        %s %s tx %d: %x\n", chrNames[ev.chr], messageName(ev.chr, body[0]), body[1], body[3:3+int(body[2])])
+						body = nil
+					}
+				}
+			}
+		}
+		return
+	}
+	fail(fmt.Errorf("no session %s", name))
+}
+
+func messageName(chr int, opcode byte) string {
+	c, ok := messages.FromOpcode(int(int8(opcode)), messages.Characteristic(chrNames[chr]))
+	if !ok {
+		return fmt.Sprintf("opcode %d", opcode)
+	}
+	return c.Name
 }

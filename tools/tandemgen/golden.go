@@ -81,7 +81,10 @@ func transcripts(b *bytes.Buffer) {
 	b.WriteString("/* Sessions as faketandem's emulator answered them (tools/tandemgen/sessions.go),\n" +
 		" * on a clock the script set. A step is something done to the pump (T: the\n" +
 		" * clock, in Unix ms; K: a tick; C: a connection at an MTU; S: a subscription;\n" +
-		" * W: a write; D: a disconnection; A: a session with this key) or something\n" +
+		" * W: a write; D: a disconnection; A: a session with this key; R: the\n" +
+		" * reservoir set, at_ms its milliunits; B: the battery, number its percent;\n" +
+		" * E: the pump raising a notification, chr its td_note_t, number its bit and\n" +
+		" * at_ms a malfunction's fault code; Y: the basal cycle on or off) or something\n" +
 		" * the pump did in answer to the step before (N: a notification; X: dropped\n" +
 		" * the phone). */\n")
 	b.WriteString("typedef struct {\n    char kind;\n    uint8_t chr;\n    uint16_t number;\n    int64_t at_ms;\n" +
@@ -99,7 +102,7 @@ func transcripts(b *bytes.Buffer) {
 			count++
 		}
 		for _, st := range steps {
-			at := int64(0)
+			at := st.amount
 			if st.kind == 'T' {
 				at = st.at.UnixMilli()
 			}

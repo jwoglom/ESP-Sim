@@ -46,37 +46,7 @@ void td_log(tandem_t *p, const char *fmt, ...)
     p->io->log(p->io->ctx, line);
 }
 
-/* ---- state ------------------------------------------------------------------- */
-
-void tandem_state_default(tandem_state_t *st)
-{
-    memset(st, 0, sizeof *st);
-    st->magic = TD_STATE_MAGIC;
-    st->version = TD_STATE_VERSION;
-    strcpy(st->serial, "11223344");
-    strcpy(st->pairing_code, "123456");
-    st->pairing_state = TD_PAIR_STEP1;
-    /* The Mobi's. */
-    st->api_major = 3;
-    st->api_minor = 5;
-}
-
-void tandem_state_fresh(tandem_state_t *st, const tandem_io_t *io)
-{
-    tandem_state_default(st);
-    uint8_t r[8];
-    io->random(io->ctx, r, sizeof r);
-    uint32_t serial = 10000000u + (((uint32_t)r[0] << 16 | (uint32_t)r[1] << 8 | r[2]) % 90000000u);
-    snprintf(st->serial, sizeof st->serial, "%08u", (unsigned)serial);
-    uint32_t code = ((uint32_t)r[3] << 16 | (uint32_t)r[4] << 8 | r[5]) % 1000000u;
-    snprintf(st->pairing_code, sizeof st->pairing_code, "%06u", (unsigned)code);
-}
-
-bool tandem_state_valid(const tandem_state_t *st)
-{
-    return st->magic == TD_STATE_MAGIC && st->version == TD_STATE_VERSION && strlen(st->pairing_code) == 6 &&
-           st->pairing_state <= TD_PAIR_STEP2;
-}
+/* ---- starting ------------------------------------------------------------------- */
 
 void tandem_init(tandem_t *p, const tandem_state_t *st, const tandem_io_t *io)
 {
@@ -85,39 +55,13 @@ void tandem_init(tandem_t *p, const tandem_state_t *st, const tandem_io_t *io)
     p->io = io;
     p->started_ms = io->now_ms(io->ctx);
     p->att_mtu = 23;
+    td_delivery_init(p);
 }
 
 void tandem_name(const tandem_state_t *st, char out[24])
 {
     size_t n = strlen(st->serial);
     snprintf(out, 24, "Tandem Mobi %s", n > 3 ? st->serial + n - 3 : st->serial);
-}
-
-uint32_t tandem_time_since_reset(const tandem_t *p)
-{
-    int64_t ms = p->io->now_ms(p->io->ctx) - p->started_ms;
-    return ms < 0 ? 0 : (uint32_t)(ms / 1000);
-}
-
-#define TD_EPOCH_UNIX 1199145600LL /* 2008-01-01T00:00:00Z */
-
-uint32_t tandem_pump_time(const tandem_t *p)
-{
-    int64_t s = p->io->now_ms(p->io->ctx) / 1000 - TD_EPOCH_UNIX + p->io->utc_offset(p->io->ctx);
-    return s < 0 ? 0 : (uint32_t)s;
-}
-
-static void save_soon(tandem_t *p)
-{
-    p->dirty = true;
-}
-
-void tandem_tick(tandem_t *p)
-{
-    if (p->dirty && p->io->save) {
-        p->dirty = false;
-        p->io->save(p->io->ctx, &p->st);
-    }
 }
 
 /* ---- the control panel --------------------------------------------------------- */
@@ -128,7 +72,7 @@ void tandem_set_pairing_state(tandem_t *p, td_pairing_state_t state)
         return;
     }
     p->st.pairing_state = (uint8_t)state;
-    save_soon(p);
+    td_changed(p);
     if (state == TD_NOT_DISCOVERABLE && p->connected) {
         td_drop_link(p, "the pump is no longer discoverable");
     }
@@ -141,7 +85,7 @@ bool tandem_set_pairing_code(tandem_t *p, const char *six_digits)
     }
     if (strcmp(p->st.pairing_code, six_digits) != 0) {
         memcpy(p->st.pairing_code, six_digits, 7);
-        save_soon(p);
+        td_changed(p);
         if (p->connected) {
             td_drop_link(p, "the pairing code changed");
         }
@@ -153,7 +97,7 @@ void tandem_forget_pairing(tandem_t *p)
 {
     p->st.paired = false;
     memset(p->st.long_term_key, 0, sizeof p->st.long_term_key);
-    save_soon(p);
+    td_changed(p);
     if (p->connected) {
         td_drop_link(p, "the pairing was forgotten");
     }
@@ -226,6 +170,15 @@ void td_drop_link(tandem_t *p, const char *why)
     }
 }
 
+static const char placeholder_key[] = "IGNORE_HMAC_SIGNATURE_EXCEPTION";
+
+/* Signed messages that are not on faketandem's list of them. */
+static bool signed_by_no_one(td_msg_t msg)
+{
+    return msg == TD_JOIN_FSL3_RESPONSE || msg == TD_SET_CONFIGURABLE_FEATURE_RESPONSE ||
+           msg == TD_SET_RUNTIME_CONFIG_RESPONSE;
+}
+
 void td_send(tandem_t *p, td_msg_t msg, uint8_t tx_id, const uint8_t *cargo, size_t n)
 {
     const td_msg_info_t *info = &td_msg_table[msg];
@@ -235,13 +188,19 @@ void td_send(tandem_t *p, td_msg_t msg, uint8_t tx_id, const uint8_t *cargo, siz
         return;
     }
     bool is_signed = info->flags & TD_MSG_SIGNED;
-    if (is_signed && !p->auth_key_len) {
-        td_log(p, "%s not sent: it is signed and there is no session key", info->name);
-        return;
+    const uint8_t *key = p->auth_key;
+    size_t key_len = p->auth_key_len;
+    uint32_t since_reset = tandem_time_since_reset(p);
+    if (is_signed && (!key_len || signed_by_no_one(msg))) {
+        /* faketandem builds every signed message under the key pumpX2 uses
+         * when it has none, and time since reset 0, and signs again, with the
+         * session's key, only those on its own list of signed messages. */
+        key = (const uint8_t *)placeholder_key;
+        key_len = sizeof placeholder_key - 1;
+        since_reset = 0;
     }
     uint8_t body[TD_BODY_MAX];
-    size_t len = td_body_build(info->opcode, tx_id, cargo, n, is_signed ? p->auth_key : NULL, p->auth_key_len,
-                               tandem_time_since_reset(p), body);
+    size_t len = td_body_build(info->opcode, tx_id, cargo, n, is_signed ? key : NULL, key_len, since_reset, body);
     if (!len) {
         td_log(p, "%s not sent: %u bytes of cargo is too much", info->name, (unsigned)n);
         return;
@@ -259,9 +218,20 @@ void td_send(tandem_t *p, td_msg_t msg, uint8_t tx_id, const uint8_t *cargo, siz
     }
 }
 
+void td_reply_status(tandem_t *p, const td_request_t *rq, td_msg_t response, uint8_t status)
+{
+    td_reply(p, rq, response, &status, 1);
+}
+
+void td_reply_error(tandem_t *p, const td_request_t *rq, uint8_t code)
+{
+    uint8_t cargo[2] = {td_msg_table[rq->id].opcode, code};
+    td_reply(p, rq, TD_ERROR_RESPONSE, cargo, sizeof cargo);
+}
+
 static const td_handler_t *const handler_tables[] = {
-    td_handlers_core,
-    td_handlers_pairing,
+    td_handlers_core,    td_handlers_pairing, td_handlers_status,    td_handlers_settings,
+    td_handlers_control, td_handlers_history, td_handlers_cartridge,
 };
 
 static const td_handler_t *find_handler(td_msg_t id)
@@ -276,24 +246,59 @@ static const td_handler_t *find_handler(td_msg_t id)
     return NULL;
 }
 
+/* A request faketandem has no handler for is answered, paired or not, by the
+ * response its name gives ("...Request" to "...Response") with no cargo at
+ * all, if there is such a message. */
+static void answer_by_name(tandem_t *p, const td_request_t *rq)
+{
+    static const char request[] = "Request";
+    const char *name = td_msg_table[rq->id].name;
+    size_t stem = strlen(name);
+    if (stem > sizeof request - 1 && strcmp(name + stem - (sizeof request - 1), request) == 0) {
+        stem -= sizeof request - 1;
+    }
+    for (int i = 0; i < TD_MSG_COUNT; i++) {
+        const char *other = td_msg_table[i].name;
+        if (strncmp(other, name, stem) == 0 && strcmp(other + stem, "Response") == 0) {
+            td_reply(p, rq, (td_msg_t)i, NULL, 0);
+            return;
+        }
+    }
+    td_log(p, "%s: not answered", name);
+}
+
+/* pumpX2 takes a request only at its message's own length, with the 24
+ * bytes of time since reset and HMAC if it is signed. Like faketandem the
+ * pump does not check the signature. */
+static bool request_fits(td_msg_t id, size_t len)
+{
+    const td_msg_info_t *info = &td_msg_table[id];
+    size_t want = (size_t)info->size + ((info->flags & TD_MSG_SIGNED) ? TD_TRAILER : 0);
+    if (id == TD_API_VERSION_REQUEST) {
+        want = 0; /* sent bare, whatever its size is said to be */
+    }
+    return len == want;
+}
+
 static void dispatch(tandem_t *p, td_chr_t chr, const td_message_t *msg)
 {
-    td_msg_t id = td_msg_find(chr, msg->opcode, true);
+    td_msg_t id = msg->opcode ? td_msg_find(chr, msg->opcode, true) : TD_MSG_COUNT;
     if (id == TD_MSG_COUNT) {
         td_log(p, "no request has opcode %u on characteristic %d", msg->opcode, (int)chr);
         return;
     }
     const td_msg_info_t *info = &td_msg_table[id];
     td_request_t rq = {.chr = chr, .id = id, .tx_id = msg->tx_id, .cargo = msg->payload, .len = msg->payload_len};
-    /* A signed request ends in its time since reset and HMAC, when it is
-     * exactly that much longer than the message: pumpX2 drops them so, and
-     * like faketandem the pump does not check the signature. */
-    if ((info->flags & TD_MSG_SIGNED) && rq.len == (size_t)info->size + TD_TRAILER) {
+    if (!request_fits(id, rq.len)) {
+        td_log(p, "%s: %u bytes of cargo is not its length", info->name, (unsigned)rq.len);
+        return;
+    }
+    if (info->flags & TD_MSG_SIGNED) {
         rq.len -= TD_TRAILER;
     }
     const td_handler_t *h = find_handler(id);
     if (!h) {
-        td_log(p, "%s: not answered", info->name);
+        answer_by_name(p, &rq);
         return;
     }
     if (h->needs_session && !p->authenticated) {
