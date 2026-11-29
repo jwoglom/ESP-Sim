@@ -213,25 +213,61 @@ size_t tandem_app_status_json(char *out, size_t cap)
         return 0;
     }
     size_t n;
-    LOCKED({
-        char name[24];
-        tandem_name(&pump.st, name);
-        n = (size_t)snprintf(out, cap,
-                             "{\"name\":\"%s\",\"serial\":\"%s\",\"pairingCode\":\"%s\",\"pairingState\":%u,"
-                             "\"paired\":%s,\"connected\":%s,\"session\":%s,\"apiVersion\":\"%u.%u\","
-                             "\"timeSinceReset\":%lu}",
-                             name, pump.st.serial, pump.st.pairing_code, (unsigned)pump.st.pairing_state,
-                             pump.st.paired ? "true" : "false", pump.connected ? "true" : "false",
-                             pump.authenticated ? "true" : "false", (unsigned)pump.st.api_major,
-                             (unsigned)pump.st.api_minor, (unsigned long)tandem_time_since_reset(&pump));
-    });
-    return n < cap ? n : 0;
+    LOCKED(n = tandem_status_json(&pump, out, cap));
+    return n;
 }
 
-/* {"command": "tandemPairingCode", "code": "123456"}, "tandemPairingState"
- * {state: 0 not discoverable | 1 discoverable | 2 showing its code | 3},
- * "tandemForget" (the phone's pairing), "tandemNew" (another pump). Returns
- * NULL, or what was wrong. */
+static bool json_double(const char *j, const char *key, double *out)
+{
+    char pat[24];
+    snprintf(pat, sizeof pat, "\"%s\"", key);
+    const char *p = strstr(j, pat);
+    if (!p) {
+        return false;
+    }
+    p += strlen(pat);
+    while (*p == ' ' || *p == ':') {
+        p++;
+    }
+    char *end;
+    double v = strtod(p, &end);
+    if (end == p) {
+        return false;
+    }
+    *out = v;
+    return true;
+}
+
+static bool json_flag(const char *j, const char *key, bool *out)
+{
+    char pat[24];
+    snprintf(pat, sizeof pat, "\"%s\"", key);
+    const char *p = strstr(j, pat);
+    if (!p) {
+        return false;
+    }
+    p += strlen(pat);
+    while (*p == ' ' || *p == ':') {
+        p++;
+    }
+    if (strncmp(p, "true", 4) == 0) {
+        *out = true;
+    } else if (strncmp(p, "false", 5) == 0) {
+        *out = false;
+    } else {
+        return false;
+    }
+    return true;
+}
+
+/* Pairing: {"command": "tandemPairingCode", "code": "123456"},
+ * "tandemPairingState" {state: 0 not discoverable | 1 discoverable | 2 showing
+ * its code | 3}, "tandemForget" (the phone's pairing), "tandemNew" (another
+ * pump). The pump's body: "tandemReservoir" {units}, "tandemBattery"
+ * {percent}, "tandemBasalCycle" {on}, "tandemRaise" {category: 1 reminder | 2
+ * alert | 3 alarm | 4 CGM alert | 5 malfunction, bit, fault}. A cartridge
+ * change the app has started: "tandemCartridgeInsert" {units},
+ * "tandemFillButton" {down}. Returns NULL, or what was wrong. */
 const char *tandem_app_command(const char *body)
 {
     if (mu == NULL) {
@@ -275,6 +311,55 @@ const char *tandem_app_command(const char *body)
             advertise();
         });
         ESP_LOGI(TAG, "a new Tandem pump");
+    } else if (strcmp(cmd, "tandemReservoir") == 0) {
+        double units;
+        if (!json_double(body, "units", &units) || units < 0 || units > 300) {
+            return "units is 0 to 300";
+        }
+        LOCKED(tandem_set_reservoir(&pump, units));
+    } else if (strcmp(cmd, "tandemBattery") == 0) {
+        if (!json_number(body, "percent", &v) || v < 0 || v > 100) {
+            return "percent is 0 to 100";
+        }
+        LOCKED(tandem_set_battery(&pump, (int)v));
+    } else if (strcmp(cmd, "tandemBasalCycle") == 0) {
+        bool on;
+        if (!json_flag(body, "on", &on)) {
+            return "on is true or false";
+        }
+        LOCKED(tandem_set_basal_cycle(&pump, on));
+    } else if (strcmp(cmd, "tandemRaise") == 0) {
+        long category, bit, fault = 0;
+        if (!json_number(body, "category", &category) || category < TD_NOTE_REMINDER ||
+            category > TD_NOTE_MALFUNCTION || !json_number(body, "bit", &bit) || bit < 0 || bit > 63) {
+            return "category is 1 (reminder), 2 (alert), 3 (alarm), 4 (CGM alert) or 5 (malfunction); bit is 0 to 63";
+        }
+        json_number(body, "fault", &fault);
+        LOCKED({
+            if (!tandem_raise(&pump, (td_note_t)category, (uint8_t)bit, (uint32_t)fault)) {
+                err = "the pump is already showing that, or is showing as many as it keeps";
+            }
+        });
+    } else if (strcmp(cmd, "tandemCartridgeInsert") == 0) {
+        double units;
+        if (!json_double(body, "units", &units)) {
+            return "units is what the new cartridge holds";
+        }
+        LOCKED({
+            if (!tandem_cartridge_insert(&pump, units)) {
+                err = "the pump is not waiting for a cartridge: start the change in the app, and wait for it to be ready";
+            }
+        });
+    } else if (strcmp(cmd, "tandemFillButton") == 0) {
+        bool down;
+        if (!json_flag(body, "down", &down)) {
+            return "down is true or false";
+        }
+        LOCKED({
+            if (!tandem_fill_tubing_button(&pump, down)) {
+                err = "the pump is not filling its tubing: start that in the app";
+            }
+        });
     } else {
         return "unknown Tandem command";
     }

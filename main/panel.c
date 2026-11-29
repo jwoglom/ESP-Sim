@@ -534,7 +534,7 @@ static esp_err_t send_tandem(httpd_req_t *req)
     if (boot_pump != PUMP_TANDEM) {
         return httpd_resp_send_404(req);
     }
-    char json[512];
+    char json[1024];
     size_t n = tandem_app_status_json(json, sizeof json);
     if (n == 0) {
         return httpd_resp_send_500(req);
