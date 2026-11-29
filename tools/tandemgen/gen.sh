@@ -10,7 +10,7 @@
 set -eu
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 UP="$ROOT/.cache/faketandem"
-COMMIT=3acd684d9a8bf88792ee408008048722cb0e13e0
+COMMIT=e626b48e5559e89c38294bba2a196a3cb9394a85
 
 mkdir -p "$ROOT/.cache"
 if [ -n "${FAKETANDEM_DIR:-}" ]; then
