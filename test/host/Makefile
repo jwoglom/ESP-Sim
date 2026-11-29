@@ -62,6 +62,18 @@ dns: dns_tests
 dns_tests: test_dns.c ../../main/dns_answer.c ../../main/dns_answer.h test.h
 	$(CC) $(DNS_CFLAGS) -o $@ test_dns.c ../../main/dns_answer.c
 
+# The simulated Tandem pump: its own lane, with mbedTLS for the pairing and
+# the signatures.
+#   make -C test/host tandem
+TANDEM := ../../components/tandemsim
+TANDEM_CFLAGS := -O1 -g -fsanitize=address,undefined -std=c11 -D_DEFAULT_SOURCE $(WARN) -I$(TANDEM)/include -I. -I$(MBED)/include
+
+tandem: tandem_tests
+	./tandem_tests
+
+tandem_tests: test_tandem.c $(wildcard $(TANDEM)/src/*.c) $(wildcard $(TANDEM)/include/*.h) golden_tandem.h golden_tandem_msgs.inc test.h $(OUT)/libmbedcrypto.a
+	$(CC) $(TANDEM_CFLAGS) -o $@ test_tandem.c $(wildcard $(TANDEM)/src/*.c) $(OUT)/libmbedcrypto.a -lm
+
 dash_tests: $(SRCS) $(wildcard $(CORE)/include/*.h) $(wildcard $(CGM)/include/*.h) $(wildcard $(YPSO)/include/*.h) $(wildcard golden_*.h) host_io.h $(OUT)/libmbedcrypto.a
 	$(CC) $(CFLAGS) $(WARN) -o $@ $(SRCS) $(OUT)/libmbedcrypto.a -lpthread -lm
 
@@ -73,6 +85,6 @@ $(OUT)/libmbedcrypto.a: $(MBED_OBJS)
 	ar rcs $@ $^
 
 clean:
-	rm -f dash_tests medtrum_tests draw_tests serial_tests portal_tests dns_tests
+	rm -f dash_tests medtrum_tests draw_tests serial_tests portal_tests dns_tests tandem_tests
 
-.PHONY: test medtrum portal dns clean
+.PHONY: test medtrum portal dns tandem clean
