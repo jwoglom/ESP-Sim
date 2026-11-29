@@ -536,6 +536,317 @@ static void test_link(void)
     CHECK(!tandem_state_valid(&a));
 }
 
+/* ---- the pump at work, where faketandem's own clock or size cannot be scripted ------------- */
+
+static const uint8_t test_key[32] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
+
+static void board_pair(void)
+{
+    board_connect(23);
+    tandem_set_authenticated(&board.pump, test_key, sizeof test_key);
+}
+
+/* A request as an app sends it: signed if its message is. What the pump did
+ * about it is then heard(), a thing at a time. */
+static int heard_at;
+
+static uint8_t phone_request(td_msg_t request, const uint8_t *cargo, size_t n)
+{
+    const td_msg_info_t *info = &td_msg_table[request];
+    uint8_t body[TD_BODY_MAX], frag[TD_FRAGMENT_MAX];
+    size_t len = td_body_build(info->opcode, ++phone_tx, cargo, n, (info->flags & TD_MSG_SIGNED) ? test_key : NULL,
+                               sizeof test_key, 0, body);
+    board.n_sent = heard_at = 0;
+    for (int i = 0; i < td_fragment_count(len, TD_CHUNK_DEFAULT); i++) {
+        size_t flen = td_fragment(body, len, phone_tx, TD_CHUNK_DEFAULT, i, frag);
+        tandem_on_write(&board.pump, (td_chr_t)info->chr, frag, flen);
+    }
+    return phone_tx;
+}
+
+/* What the pump sent next: a qualifying event's bits, or a message (its
+ * cargo without a signature). */
+typedef struct {
+    td_chr_t chr;
+    uint32_t event;
+    uint8_t opcode, tx_id;
+    uint8_t cargo[TD_PAYLOAD_MAX];
+    size_t len;
+} heard_t;
+
+static bool heard(heard_t *h)
+{
+    memset(h, 0, sizeof *h);
+    td_reassembly_t r;
+    td_reassembly_reset(&r);
+    while (heard_at < board.n_sent) {
+        const sent_t *s = &board.sent[heard_at++];
+        h->chr = s->chr;
+        if (s->chr == TD_CHR_QUALIFYING_EVENTS) {
+            h->event = td_u32(s->data);
+            return true;
+        }
+        td_message_t msg;
+        if (td_reassembly_add(&r, s->data, s->len, &msg) == 1) {
+            td_msg_t id = td_msg_find(s->chr, msg.opcode, false);
+            bool is_signed = id != TD_MSG_COUNT && (td_msg_table[id].flags & TD_MSG_SIGNED);
+            h->opcode = msg.opcode;
+            h->tx_id = msg.tx_id;
+            h->len = msg.payload_len - (is_signed ? TD_TRAILER : 0);
+            memcpy(h->cargo, msg.payload, h->len);
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool heard_event(uint32_t bits)
+{
+    heard_t h;
+    return heard(&h) && h.chr == TD_CHR_QUALIFYING_EVENTS && h.event == bits;
+}
+
+static bool heard_message(td_msg_t id, uint8_t tx_id, const uint8_t *cargo, size_t n)
+{
+    heard_t h;
+    return heard(&h) && h.chr == (td_chr_t)td_msg_table[id].chr && h.opcode == td_msg_table[id].opcode &&
+           h.tx_id == tx_id && h.len == n && memcmp(h.cargo, cargo, n) == 0;
+}
+
+static bool heard_nothing(void)
+{
+    return heard_at == board.n_sent;
+}
+
+/* A request answered by its response with this cargo, and nothing else. */
+static bool answered(td_msg_t request, const uint8_t *cargo, size_t n, const uint8_t *want, size_t want_len)
+{
+    uint8_t tx = phone_request(request, cargo, n);
+    return heard_message((td_msg_t)td_msg_table[request].pair, tx, want, want_len) && heard_nothing();
+}
+
+static void seconds_pass(int n)
+{
+    board.n_sent = heard_at = 0;
+    for (int i = 0; i < n; i++) {
+        board.now_ms += 1000;
+        tandem_tick(&board.pump);
+    }
+}
+
+#define QE_REMAINING_INSULIN 262144u /* the qualifying event for the reservoir's level */
+
+#define BYTES(...) (const uint8_t[]){__VA_ARGS__}, sizeof((const uint8_t[]){__VA_ARGS__})
+
+static void test_state(void)
+{
+    /* The whole of it is one blob in flash. */
+    CHECK(sizeof(tandem_state_t) <= 4096);
+    tandem_state_t st;
+    tandem_state_default(&st);
+    CHECK(tandem_state_valid(&st));
+    CHECK(st.reservoir == 200.0 && st.battery == 85 && st.profile_rate == 850 && st.n_profiles == 1);
+    st.n_profiles = TD_IDP_PROFILES_MAX + 1;
+    CHECK(!tandem_state_valid(&st));
+
+    /* A change is saved at the next tick; what only drifts, every five minutes. */
+    board_start(NULL);
+    board_pair();
+    seconds_pass(3);
+    CHECK(board.saves == 0);
+    uint8_t tx = phone_request(TD_BOLUS_PERMISSION_REQUEST, NULL, 0);
+    CHECK(heard_message(TD_BOLUS_PERMISSION_RESPONSE, tx, BYTES(0, 1, 0, 0, 0, 0)));
+    CHECK(board.saves == 0);
+    seconds_pass(1);
+    CHECK(board.saves == 1 && board.saved.next_bolus_id == 1);
+    seconds_pass(295);
+    CHECK(board.saves == 1);
+    seconds_pass(5);
+    CHECK(board.saves == 2 && board.saved.reservoir < 200.0 && board.saved.reservoir > 199.9);
+
+    /* A pump started from what was saved goes on from there. */
+    tandem_state_t saved = board.saved;
+    board_start(&saved);
+    board_pair();
+    tx = phone_request(TD_BOLUS_PERMISSION_REQUEST, NULL, 0);
+    CHECK(heard_message(TD_BOLUS_PERMISSION_RESPONSE, tx, BYTES(0, 2, 0, 0, 0, 0)));
+    CHECK(board.pump.st.reservoir == saved.reservoir);
+
+    /* The board's clock set (it starts before it knows the time) is not days of delivery. */
+    board.now_ms += 400LL * 86400 * 1000;
+    tandem_tick(&board.pump);
+    CHECK(board.pump.st.reservoir == saved.reservoir && board.pump.st.battery == 85);
+    seconds_pass(2);
+    CHECK(board.pump.st.reservoir < saved.reservoir && board.pump.st.reservoir > saved.reservoir - 0.01);
+}
+
+/* More records than the ring holds: the oldest are gone, the numbers go on. */
+static void test_history_ring(void)
+{
+    board_start(NULL);
+    board_pair();
+    for (int i = 0; i < 60; i++) {
+        phone_request(TD_SUSPEND_PUMPING_REQUEST, NULL, 0);
+        phone_request(TD_RESUME_PUMPING_REQUEST, NULL, 0);
+    }
+    CHECK(answered(TD_HISTORY_LOG_STATUS_REQUEST, NULL, 0, BYTES(96, 0, 0, 0, 25, 0, 0, 0, 120, 0, 0, 0)));
+
+    uint8_t tx = phone_request(TD_HISTORY_LOG_REQUEST, BYTES(120, 0, 0, 0, 255));
+    CHECK(heard_message(TD_HISTORY_LOG_RESPONSE, tx, BYTES(0, 1)));
+    for (uint32_t seq = 120; seq >= 25; seq--) {
+        heard_t h;
+        CHECK(heard(&h) && h.chr == TD_CHR_HISTORY_LOG && h.opcode == TD_OP_HISTORY_LOG_STREAM_RESPONSE && h.tx_id == tx);
+        CHECK(h.len == 2 + TD_HISTORY_RECORD && h.cargo[0] == 1 && h.cargo[1] == 1);
+        /* Suspended (11) at the odd numbers, resumed (12) at the even. */
+        CHECK(td_u16(h.cargo + 2) == (seq % 2 ? 11 : 12) && td_u32(h.cargo + 8) == seq);
+    }
+    CHECK(heard_nothing());
+
+    /* Records that have left the ring are not sent; the stream ids go on. */
+    CHECK(answered(TD_HISTORY_LOG_REQUEST, BYTES(24, 0, 0, 0, 24), BYTES(0, 2)));
+    tx = phone_request(TD_HISTORY_LOG_REQUEST, BYTES(26, 0, 0, 0, 10));
+    CHECK(heard_message(TD_HISTORY_LOG_RESPONSE, tx, BYTES(0, 3)));
+    heard_t h;
+    CHECK(heard(&h) && td_u32(h.cargo + 8) == 26);
+    CHECK(heard(&h) && td_u32(h.cargo + 8) == 25);
+    CHECK(heard_nothing());
+
+    /* The ring survives a restart. */
+    seconds_pass(1);
+    tandem_state_t saved = board.saved;
+    board_start(&saved);
+    board_pair();
+    CHECK(answered(TD_HISTORY_LOG_STATUS_REQUEST, NULL, 0, BYTES(96, 0, 0, 0, 25, 0, 0, 0, 120, 0, 0, 0)));
+    phone_request(TD_SUSPEND_PUMPING_REQUEST, NULL, 0);
+    CHECK(answered(TD_HISTORY_LOG_STATUS_REQUEST, NULL, 0, BYTES(96, 0, 0, 0, 26, 0, 0, 0, 121, 0, 0, 0)));
+}
+
+/* Changing the cartridge, as faketandem's pkg/handler/procedures.go times
+ * it; here the steps fall due at ticks. */
+static void test_cartridge_change(void)
+{
+    board_start(NULL);
+    board_pair();
+    tandem_t *p = &board.pump;
+    const td_msg_t load_status = TD_LOAD_STATUS_REQUEST;
+
+    /* Change cartridge mode: the pump draws its plunger back, and five seconds on says it is ready. */
+    CHECK(!tandem_cartridge_ready(p) && !tandem_cartridge_insert(p, 250));
+    phone_request(TD_SUSPEND_PUMPING_REQUEST, NULL, 0);
+    uint8_t tx = phone_request(TD_ENTER_CHANGE_CARTRIDGE_MODE_REQUEST, NULL, 0);
+    CHECK(heard_message(TD_ENTER_CHANGE_CARTRIDGE_MODE_RESPONSE, tx, BYTES(0)));
+    CHECK(heard_message(TD_ENTER_CHANGE_CARTRIDGE_MODE_STATE_STREAM_RESPONSE, tx, BYTES(0)) && heard_nothing());
+    CHECK(answered(load_status, NULL, 0, BYTES(1, 0, 0)));
+    CHECK(!tandem_cartridge_insert(p, 250)); /* the old one cannot come out yet */
+    seconds_pass(4);
+    CHECK(heard_nothing());
+    seconds_pass(1);
+    CHECK(heard_message(TD_ENTER_CHANGE_CARTRIDGE_MODE_STATE_STREAM_RESPONSE, tx, BYTES(2)) && heard_nothing());
+    seconds_pass(10);
+    CHECK(heard_nothing());
+
+    /* A new cartridge, of no more than the pump takes. Leaving the mode has the pump check it. */
+    CHECK(!tandem_cartridge_insert(p, 301) && !tandem_cartridge_insert(p, 0) && tandem_cartridge_insert(p, 250));
+    tx = phone_request(TD_EXIT_CHANGE_CARTRIDGE_MODE_REQUEST, NULL, 0);
+    CHECK(heard_message(TD_EXIT_CHANGE_CARTRIDGE_MODE_RESPONSE, tx, BYTES(0)));
+    CHECK(heard_message(TD_DETECTING_CARTRIDGE_STATE_STREAM_RESPONSE, tx, BYTES(0, 0)) && heard_nothing());
+    for (int percent = 20; percent <= 80; percent += 20) {
+        seconds_pass(1);
+        CHECK(heard_message(TD_DETECTING_CARTRIDGE_STATE_STREAM_RESPONSE, tx, BYTES((uint8_t)percent, 0)) && heard_nothing());
+        CHECK(p->st.reservoir == 200.0); /* not the new cartridge's yet */
+    }
+    seconds_pass(1);
+    CHECK(heard_event(QE_REMAINING_INSULIN));
+    CHECK(heard_message(TD_DETECTING_CARTRIDGE_STATE_STREAM_RESPONSE, tx, BYTES(100, 0)) && heard_nothing());
+    CHECK(p->st.reservoir == 250.0);
+    seconds_pass(5);
+    CHECK(heard_nothing());
+    CHECK(answered(load_status, NULL, 0, BYTES(1, 1, 0)));
+    /* Until its tubing is filled there is no changing it again. */
+    CHECK(answered(TD_ENTER_CHANGE_CARTRIDGE_MODE_REQUEST, NULL, 0, BYTES(1)));
+
+    /* Filling the tubing: half a unit for each second the button is held. */
+    CHECK(!tandem_fill_tubing_button(p, true));
+    uint8_t fill_tx = phone_request(TD_ENTER_FILL_TUBING_MODE_REQUEST, NULL, 0);
+    CHECK(heard_message(TD_ENTER_FILL_TUBING_MODE_RESPONSE, fill_tx, BYTES(0)) && heard_nothing());
+    CHECK(answered(load_status, NULL, 0, BYTES(1, 2, 2)));
+    board.n_sent = heard_at = 0;
+    CHECK(tandem_fill_tubing_button(p, true));
+    CHECK(heard_message(TD_FILL_TUBING_STATE_STREAM_RESPONSE, fill_tx, BYTES(1)) && heard_nothing());
+    CHECK(answered(load_status, NULL, 0, BYTES(1, 2, 1)));
+    seconds_pass(4);
+    CHECK(heard_nothing());
+    CHECK(tandem_fill_tubing_button(p, false));
+    CHECK(heard_message(TD_FILL_TUBING_STATE_STREAM_RESPONSE, fill_tx, BYTES(0)) && heard_nothing());
+    CHECK(p->st.reservoir == 248.0);
+    tx = phone_request(TD_EXIT_FILL_TUBING_MODE_REQUEST, NULL, 0);
+    CHECK(heard_event(QE_REMAINING_INSULIN));
+    CHECK(heard_message(TD_EXIT_FILL_TUBING_MODE_RESPONSE, tx, BYTES(0)));
+    CHECK(heard_message(TD_EXIT_FILL_TUBING_MODE_STATE_STREAM_RESPONSE, tx, BYTES(1)) && heard_nothing());
+    CHECK(answered(load_status, NULL, 0, BYTES(0, 0, 0)));
+
+    /* Filling the cannula: 0.3 U at a bolus's 0.05 U a second. */
+    tx = phone_request(TD_FILL_CANNULA_REQUEST, BYTES(0x2c, 0x01));
+    CHECK(heard_message(TD_FILL_CANNULA_RESPONSE, tx, BYTES(0)));
+    CHECK(heard_message(TD_FILL_CANNULA_STATE_STREAM_RESPONSE, tx, BYTES(0)) && heard_nothing());
+    CHECK(answered(load_status, NULL, 0, BYTES(1, 3, 0)));
+    CHECK(answered(TD_FILL_CANNULA_REQUEST, BYTES(0x2c, 0x01), BYTES(1)));
+    seconds_pass(5);
+    CHECK(heard_nothing());
+    seconds_pass(1);
+    CHECK(heard_event(QE_REMAINING_INSULIN));
+    CHECK(heard_message(TD_FILL_CANNULA_STATE_STREAM_RESPONSE, tx, BYTES(2)) && heard_nothing());
+    CHECK(p->st.reservoir == 247.7);
+    CHECK(answered(load_status, NULL, 0, BYTES(0, 0, 0)));
+
+    /* The records of it: suspended, then the cartridge, the tubing and the cannula filled. */
+    tx = phone_request(TD_HISTORY_LOG_REQUEST, BYTES(4, 0, 0, 0, 3));
+    CHECK(heard_message(TD_HISTORY_LOG_RESPONSE, tx, BYTES(0, 1)));
+    heard_t h;
+    float units;
+    CHECK(heard(&h) && td_u16(h.cargo + 2) == 61 && td_u32(h.cargo + 8) == 4 && td_u32(h.cargo + 16) == 3);
+    units = td_f32(h.cargo + 12);
+    CHECK(units == 0.3f);
+    CHECK(heard(&h) && td_u16(h.cargo + 2) == 63 && td_u32(h.cargo + 8) == 3 && td_u32(h.cargo + 16) == 3);
+    units = td_f32(h.cargo + 12);
+    CHECK(units == 2.0f);
+    CHECK(heard(&h) && td_u16(h.cargo + 2) == 33 && td_u32(h.cargo + 8) == 2 && td_u32(h.cargo + 12) == 250);
+    units = td_f32(h.cargo + 16);
+    CHECK(units == 250.0f && heard_nothing());
+
+    /* A button held a minute is let go by the pump: thirty units, no more. */
+    fill_tx = phone_request(TD_ENTER_FILL_TUBING_MODE_REQUEST, NULL, 0);
+    CHECK(tandem_fill_tubing_button(p, true));
+    seconds_pass(59);
+    CHECK(heard_nothing());
+    seconds_pass(1);
+    CHECK(heard_message(TD_FILL_TUBING_STATE_STREAM_RESPONSE, fill_tx, BYTES(0)) && heard_nothing());
+    seconds_pass(30);
+    CHECK(heard_nothing() && p->st.reservoir == 217.7);
+
+    /* Left open, fill tubing mode keeps the cartridge from being changed; a change with no
+     * cartridge put in keeps what the reservoir held. */
+    CHECK(answered(TD_ENTER_CHANGE_CARTRIDGE_MODE_REQUEST, NULL, 0, BYTES(1)));
+    phone_request(TD_EXIT_FILL_TUBING_MODE_REQUEST, NULL, 0);
+    tx = phone_request(TD_ENTER_CHANGE_CARTRIDGE_MODE_REQUEST, NULL, 0);
+    board.n_sent = heard_at = 0;
+    CHECK(tandem_cartridge_ready(p)); /* the control panel's own word for it */
+    CHECK(heard_message(TD_ENTER_CHANGE_CARTRIDGE_MODE_STATE_STREAM_RESPONSE, tx, BYTES(2)) && heard_nothing());
+    seconds_pass(6);
+    CHECK(heard_nothing());
+    phone_request(TD_EXIT_CHANGE_CARTRIDGE_MODE_REQUEST, NULL, 0);
+    seconds_pass(5);
+    CHECK(p->st.reservoir == 217.7);
+
+    /* With no phone paired the steps go on, unheard. */
+    phone_request(TD_ENTER_FILL_TUBING_MODE_REQUEST, NULL, 0);
+    phone_request(TD_EXIT_FILL_TUBING_MODE_REQUEST, NULL, 0);
+    phone_request(TD_FILL_CANNULA_REQUEST, BYTES(0x64, 0x00));
+    tandem_on_disconnect(p);
+    seconds_pass(3);
+    CHECK(heard_nothing() && p->st.reservoir < 217.7 && !p->cartridge.cannula_filling);
+}
+
 int main(void)
 {
     test_message_table();
@@ -547,6 +858,9 @@ int main(void)
     test_link();
     test_pairing();
     test_pairing_refuses_a_wrong_code();
+    test_state();
+    test_history_ring();
+    test_cartridge_change();
 
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
