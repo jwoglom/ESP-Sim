@@ -94,6 +94,11 @@ TANDEM_CFLAGS := -O1 -g -fsanitize=address,undefined -std=c11 -D_DEFAULT_SOURCE 
 tandem: tandem_tests
 	./tandem_tests
 
+# The pump behind standard input and output, for tools/tandemgen to pair with
+# and compare with faketandem (tools/tandemgen/gen.sh -check).
+tandem_stdio: tandem_stdio.c $(wildcard $(TANDEM)/src/*.c) $(wildcard $(TANDEM)/include/*.h) $(OUT)/libmbedcrypto.a
+	$(CC) $(TANDEM_CFLAGS) -o $@ tandem_stdio.c $(wildcard $(TANDEM)/src/*.c) $(OUT)/libmbedcrypto.a -lm
+
 tandem_tests: test_tandem.c $(wildcard $(TANDEM)/src/*.c) $(wildcard $(TANDEM)/include/*.h) golden_tandem.h golden_tandem_msgs.inc test.h $(OUT)/libmbedcrypto.a
 	$(CC) $(TANDEM_CFLAGS) -o $@ test_tandem.c $(wildcard $(TANDEM)/src/*.c) $(OUT)/libmbedcrypto.a -lm
 
@@ -108,6 +113,6 @@ $(OUT)/libmbedcrypto.a: $(MBED_OBJS)
 	ar rcs $@ $^
 
 clean:
-	rm -f dash_tests medtrum_tests draw_tests serial_tests portal_tests dns_tests bond_tests screen_tests tandem_tests
+	rm -f dash_tests medtrum_tests draw_tests serial_tests portal_tests dns_tests bond_tests screen_tests tandem_tests tandem_stdio
 
 .PHONY: test medtrum portal dns bonds screen tandem clean

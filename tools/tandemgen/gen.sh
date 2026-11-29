@@ -3,6 +3,7 @@
 # from faketandem (github.com/jwoglom/faketandem), the Go emulator it follows:
 #   components/tandemsim/include/tandem_msgs.h, components/tandemsim/src/tandem_msgs.c
 #   test/host/golden_tandem.h, test/host/golden_tandem_msgs.inc
+# With -check it generates nothing: it runs the C pump against faketandem, live.
 # Clones faketandem at the commit below into .cache/faketandem (ignored by
 # git). FAKETANDEM_DIR=<checkout> uses that checkout instead, as it is.
 set -eu
@@ -26,4 +27,11 @@ else
 fi
 
 cd "$ROOT/tools/tandemgen"
-go run . -root "$ROOT"
+if [ "${1:-}" = "-check" ]; then
+    # Builds the C pump behind standard input and output, then has faketandem's
+    # own client pair with it and compares its answers with faketandem's.
+    make -s -C "$ROOT/test/host" tandem_stdio
+    go run . -check "$ROOT/test/host/tandem_stdio"
+else
+    go run . -root "$ROOT"
+fi

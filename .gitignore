@@ -14,3 +14,4 @@ test/host/medtrum_log_tests
 test/host/medtrum_log_tests.dSYM/
 test/host/tandem_tests
 test/host/tandem_tests.dSYM/
+test/host/tandem_stdio

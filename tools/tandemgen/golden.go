@@ -70,8 +70,69 @@ func goldenHeader() []byte {
 	}
 	b.WriteString("static const golden_td_frame_t golden_td_frames[] = {\n")
 	b.Write(rows.Bytes())
-	b.WriteString("};\n")
+	b.WriteString("};\n\n")
+	transcripts(&b)
 	return b.Bytes()
+}
+
+// transcripts writes each session as faketandem ran it: what was done to the
+// pump, and after each step what the pump did.
+func transcripts(b *bytes.Buffer) {
+	b.WriteString("/* Sessions as faketandem's emulator answered them (tools/tandemgen/sessions.go),\n" +
+		" * on a clock the script set. A step is something done to the pump (T: the\n" +
+		" * clock, in Unix ms; K: a tick; C: a connection at an MTU; S: a subscription;\n" +
+		" * W: a write; D: a disconnection; A: a session with this key) or something\n" +
+		" * the pump did in answer to the step before (N: a notification; X: dropped\n" +
+		" * the phone). */\n")
+	b.WriteString("typedef struct {\n    char kind;\n    uint8_t chr;\n    uint16_t number;\n    int64_t at_ms;\n" +
+		"    const uint8_t *data;\n    size_t len;\n} golden_td_step_t;\n\n")
+	b.WriteString("typedef struct {\n    const char *name;\n    const golden_td_step_t *steps;\n    size_t n;\n} golden_td_session_t;\n\n")
+	var index bytes.Buffer
+	for _, se := range sessions {
+		g := newGoPump(sessionStart)
+		steps := runSession(se, g)
+		g.close()
+		fmt.Fprintf(b, "static const golden_td_step_t golden_td_session_%s[] = {\n", se.name)
+		count := 0
+		line := func(kind byte, chr, number int, at int64, data []byte, note string) {
+			fmt.Fprintf(b, "    {'%c', %d, %d, %dLL, %s, %d},%s\n", kind, chr, number, at, literal(data), len(data), comment(note))
+			count++
+		}
+		for _, st := range steps {
+			at := int64(0)
+			if st.kind == 'T' {
+				at = st.at.UnixMilli()
+			}
+			line(st.kind, st.chr, st.number, at, st.data, st.note)
+			for _, ev := range st.events {
+				if ev.dropped {
+					line('X', 0, 0, 0, nil, "")
+				} else {
+					line('N', ev.chr, 0, 0, ev.data, "")
+				}
+			}
+		}
+		b.WriteString("};\n")
+		fmt.Fprintf(&index, "    {\"%s\", golden_td_session_%s, %d},\n", se.name, se.name, count)
+	}
+	b.WriteString("\nstatic const golden_td_session_t golden_td_sessions[] = {\n")
+	b.Write(index.Bytes())
+	b.WriteString("};\n")
+	fmt.Fprintf(b, "\nstatic const uint8_t golden_td_session_key[%d] = {%s};\n", len(sessionKey), cBytes(sessionKey))
+}
+
+func literal(p []byte) string {
+	if len(p) == 0 {
+		return "NULL"
+	}
+	return "(const uint8_t[]){" + cBytes(p) + "}"
+}
+
+func comment(note string) string {
+	if note == "" {
+		return ""
+	}
+	return " /* " + note + " */"
 }
 
 // array writes a byte array, with one zero element when empty, since C has no
