@@ -121,9 +121,19 @@ func (s *script) raw(chr int, note string, data []byte) {
 // request writes a request as a phone would: built by faketandem's own
 // message types, under the next transaction id, in fragments of the link's size.
 func (s *script) request(chr int, name string, params map[string]interface{}) {
+	s.requestSignedWith(chr, name, params, sessionKey)
+}
+
+// requestSignedWith is request, with a signed request's HMAC made under this
+// key: one the pump does not hold, to see what it makes of a bad signature.
+func (s *script) requestSignedWith(chr int, name string, params map[string]interface{}, key []byte) {
 	s.tx = (s.tx + 1) % 256
-	for _, fragment := range encodeRequest(s.tx, name, params, s.mtu) {
-		s.raw(chr, name, fragment)
+	note := name
+	if !bytes.Equal(key, sessionKey) {
+		note += " signed under another key"
+	}
+	for _, fragment := range encodeRequest(s.tx, name, params, s.mtu, key) {
+		s.raw(chr, note, fragment)
 	}
 }
 
@@ -152,11 +162,12 @@ func (s *script) cargo(chr int, name string, cargo []byte) {
 	}
 }
 
-func encodeRequest(tx int, name string, params map[string]interface{}, mtu int) [][]byte {
-	// Signed requests carry an HMAC under the session key, as an app's do, and
-	// not under the placeholder cliparser falls back to: faketandem refuses a
-	// signed request that does not verify.
-	env := messages.Env{AuthenticationKey: string(sessionKey)}
+// encodeRequest builds a request with faketandem's message types. A signed
+// request carries an HMAC under key, as an app's carries one under the
+// session key, and not under the placeholder cliparser falls back to: both
+// pumps refuse a signed request that does not verify.
+func encodeRequest(tx int, name string, params map[string]interface{}, mtu int, key []byte) [][]byte {
+	env := messages.Env{AuthenticationKey: string(key)}
 	if mtu > 23 {
 		env.MaxChunkSize = strconv.Itoa(mtu - 5)
 	}
