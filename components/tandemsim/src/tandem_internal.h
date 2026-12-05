@@ -150,3 +150,5 @@ void td_cartridge_tick(tandem_t *p);
 void td_reply_status(tandem_t *p, const td_request_t *rq, td_msg_t response, uint8_t status);
 /* The answer to a request the pump refuses: its opcode and a code, on CURRENT_STATUS. */
 void td_reply_error(tandem_t *p, const td_request_t *rq, uint8_t code);
+/* pumpX2's ErrorResponse code for a signed request that does not verify. */
+#define TD_ERROR_INVALID_AUTHENTICATION 9
