@@ -419,7 +419,13 @@ controlX2 (pumpX2) and Loop and Trio (TandemKit).
   on it in the five requests a Mobi takes, and both sides then sign with a
   session key made from the secret and a nonce of the pump's. A phone that has
   paired reconnects with the last two requests alone, against the secret the
-  pump kept in flash; *Forget the phone's pairing* makes it pair again. With a
+  pump kept in flash; *Forget the phone's pairing* makes it pair again.
+  As in faketandem, a signed request whose signature is not the session
+  key's is answered with an `ErrorResponse` (`INVALID_AUTHENTICATION_ERROR`)
+  and does nothing. Which code a real pump answers with is unconfirmed, and
+  the three requests faketandem does not count as signed
+  (`SetRuntimeConfigRequest`, `SetConfigurableFeatureRequest`,
+  `JoinFSL3Request`) are not checked. With a
   wrong code every round is answered until the key confirmation, as on a pump,
   and then the phone is dropped. The 16-character pairing of older t:slim X2
   firmware is not there.
@@ -455,7 +461,6 @@ Where it parts from faketandem:
 - Insulin on board is not saved: after a restart it starts from nothing.
 - The timed steps of a cartridge change fall due on the pump's once-a-second
   tick, so each can be up to a second later than faketandem's.
-- A signed request's signature is not checked, as in faketandem.
 - Not here: faketandem's HTTP harness, fault injection, scenarios and request
   log.
 
@@ -465,7 +470,7 @@ board running it yet.
 
 The host tests (`make -C test/host tandem`) check every generated message
 against values faketandem's own Go types parsed, the framing against
-faketandem's, pairing against a simulated phone, and replay 27 sessions that
+faketandem's, pairing against a simulated phone, and replay 28 sessions that
 `tools/tandemgen` recorded from faketandem's emulator on a clock the script
 sets: the C pump has to answer each request byte for byte as faketandem did.
 With Go installed, the same sessions run against faketandem live, and
@@ -478,6 +483,11 @@ tools/tandemgen/gen.sh -check
 `tools/tandemgen/gen.sh` alone regenerates the codec and the recorded
 sessions. `FAKETANDEM_DIR=<checkout>` uses a local faketandem instead of
 cloning the pinned commit.
+
+CI runs `gen.sh -check` on every pull request against the pinned commit, and
+once a day against faketandem's newest main (`.github/workflows/faketandem-latest.yml`,
+which can also be run by hand). A failure in the daily run means faketandem
+has changed in a way the C pump does not follow yet.
 
 ## License
 

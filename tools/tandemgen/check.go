@@ -46,19 +46,27 @@ type phone struct {
 // exchange writes a request and returns the reply's payload, or nil if the
 // pump did not answer, and whether it dropped the phone.
 func (ph *phone) exchange(chr int, name string, params map[string]interface{}) (payload []byte, dropped bool) {
+	_, payload, dropped = ph.exchangeSigned(chr, name, params, nil)
+	return payload, dropped
+}
+
+// exchangeSigned is exchange for a signed request, signed under key, and
+// gives the reply's opcode as well.
+func (ph *phone) exchangeSigned(chr int, name string, params map[string]interface{}, key []byte) (opcode uint8, payload []byte, dropped bool) {
 	ph.tx++
 	var fragments []string
-	for _, f := range encodeRequest(ph.tx, name, params, 23) {
+	for _, f := range encodeRequest(ph.tx, name, params, 23, key) {
 		for _, ev := range ph.p.write(chr, f) {
 			if ev.dropped {
 				dropped = true
-			} else {
+			} else if ev.chr != chrQualifyingEvents {
+				// What the pump tells the phone of on its own is not the reply.
 				fragments = append(fragments, hex.EncodeToString(ev.data))
 			}
 		}
 	}
 	if len(fragments) == 0 {
-		return nil, dropped
+		return 0, nil, dropped
 	}
 	body, err := protocol.MessageBodyFromFragmentsHex(fragments)
 	if err != nil {
@@ -68,7 +76,7 @@ func (ph *phone) exchange(chr int, name string, params map[string]interface{}) (
 	if err != nil {
 		fail(fmt.Errorf("the reply to %s is not a message: %w", name, err))
 	}
-	return parsed.Payload, dropped
+	return parsed.Opcode, parsed.Payload, dropped
 }
 
 func challengeParams(b []byte) map[string]interface{} {
@@ -155,10 +163,13 @@ func checkPairing(binary string) []string {
 	// A first pairing, then the reconnect a paired phone makes: the last two
 	// requests alone, against the kept secret.
 	ph := connectPhone(c)
-	secret, _, why := pairInFull(ph, "123456")
+	secret, nonce, why := pairInFull(ph, "123456")
 	if why != "" {
 		return append(problems, why)
 	}
+	// The session's key is the one faketandem's client derives: a request
+	// signed under it is taken, and one signed under another is refused.
+	problems = append(problems, checkSigned(ph, jpake.SessionKey(nonce, secret))...)
 	c.disconnect()
 	for i := 0; i < 2; i++ {
 		ph = connectPhone(c)
@@ -242,4 +253,24 @@ func messageName(chr int, opcode byte) string {
 		return fmt.Sprintf("opcode %d", opcode)
 	}
 	return c.Name
+}
+
+// checkSigned sends a signed request under the session key, then under
+// another: the pump answers the first and refuses the second with an
+// ErrorResponse (INVALID_AUTHENTICATION_ERROR), as faketandem does.
+func checkSigned(ph *phone, key []byte) []string {
+	var problems []string
+	request, _ := messages.ClassByName("SuspendPumpingRequest")
+	response, _ := messages.ClassByName("SuspendPumpingResponse")
+	errorResponse, _ := messages.ClassByName("ErrorResponse")
+	op, payload, _ := ph.exchangeSigned(chrControl, request.Name, nil, key)
+	if op != uint8(response.Props.OpCode) {
+		problems = append(problems, fmt.Sprintf("a request signed under the session key was answered by opcode %d (%x)", op, payload))
+	}
+	op, payload, _ = ph.exchangeSigned(chrControl, request.Name, nil, bytes.Repeat([]byte{0x5a}, len(key)))
+	want := []byte{uint8(request.Props.OpCode), 9}
+	if op != uint8(errorResponse.Props.OpCode) || !bytes.Equal(payload, want) {
+		problems = append(problems, fmt.Sprintf("a request signed under another key was answered by opcode %d (%x), want ErrorResponse %x", op, payload, want))
+	}
+	return problems
 }

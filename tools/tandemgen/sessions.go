@@ -343,6 +343,27 @@ var sessions = []session{
 		s.history(8)
 		s.disconnect()
 	}},
+	{"bad_signature", func(s *script) {
+		s.paired()
+		other := seq(32, 0x5a)
+		// A signed request under a key the pump does not hold is refused with
+		// an ErrorResponse and does nothing: no suspend, temp rate or bolus.
+		s.requestSignedWith(chrControl, "SuspendPumpingRequest", nil, other)
+		s.requestSignedWith(chrControl, "SetTempRateRequest", tempRate(30, 200), other)
+		s.requestSignedWith(chrControl, "BolusPermissionRequest", nil, other)
+		s.control("BolusPermissionRequest", nil)
+		s.requestSignedWith(chrControl, "InitiateBolusRequest", bolus(1000, 1), other)
+		s.advance(5 * time.Second)
+		s.status(deliveryReads...)
+		s.status("HistoryLogStatusRequest")
+		// The requests faketandem does not count as signed are taken whatever
+		// their signature.
+		s.requestSignedWith(chrControl, "SetRuntimeConfigRequest", params{"config0": 1, "config1": 2}, other)
+		// Under the session key, the same requests are taken.
+		s.control("SuspendPumpingRequest", nil)
+		s.status("CurrentBasalStatusRequest", "HistoryLogStatusRequest")
+		s.disconnect()
+	}},
 	{"suspend_resume", func(s *script) {
 		s.paired()
 		s.control("ResumePumpingRequest", nil)

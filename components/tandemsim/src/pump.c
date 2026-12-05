@@ -172,11 +172,13 @@ void td_drop_link(tandem_t *p, const char *why)
 
 static const char placeholder_key[] = "IGNORE_HMAC_SIGNATURE_EXCEPTION";
 
-/* Signed messages that are not on faketandem's list of them. */
+/* Signed messages that are not on faketandem's list of them: it neither signs
+ * these responses with the session's key nor checks these requests' signatures. */
 static bool signed_by_no_one(td_msg_t msg)
 {
     return msg == TD_JOIN_FSL3_RESPONSE || msg == TD_SET_CONFIGURABLE_FEATURE_RESPONSE ||
-           msg == TD_SET_RUNTIME_CONFIG_RESPONSE;
+           msg == TD_SET_RUNTIME_CONFIG_RESPONSE || msg == TD_JOIN_FSL3_REQUEST ||
+           msg == TD_SET_CONFIGURABLE_FEATURE_REQUEST || msg == TD_SET_RUNTIME_CONFIG_REQUEST;
 }
 
 void td_send(tandem_t *p, td_msg_t msg, uint8_t tx_id, const uint8_t *cargo, size_t n)
@@ -268,8 +270,7 @@ static void answer_by_name(tandem_t *p, const td_request_t *rq)
 }
 
 /* pumpX2 takes a request only at its message's own length, with the 24
- * bytes of time since reset and HMAC if it is signed. Like faketandem the
- * pump does not check the signature. */
+ * bytes of time since reset and HMAC if it is signed. */
 static bool request_fits(td_msg_t id, size_t len)
 {
     const td_msg_info_t *info = &td_msg_table[id];
@@ -297,12 +298,24 @@ static void dispatch(tandem_t *p, td_chr_t chr, const td_message_t *msg)
         rq.len -= TD_TRAILER;
     }
     const td_handler_t *h = find_handler(id);
-    if (!h) {
-        answer_by_name(p, &rq);
+    if (h && h->needs_session && !p->authenticated) {
+        td_log(p, "%s: not answered before pairing", info->name);
         return;
     }
-    if (h->needs_session && !p->authenticated) {
-        td_log(p, "%s: not answered before pairing", info->name);
+    /* As faketandem: a signed request whose HMAC is not the session key's, or
+     * that comes while the pump holds no key, is answered with an
+     * ErrorResponse (INVALID_AUTHENTICATION_ERROR) and does nothing. Which
+     * code firmware answers it with is unconfirmed. The time since reset in
+     * its trailer is not checked, nor are the requests faketandem does not
+     * count as signed. */
+    if ((info->flags & TD_MSG_SIGNED) && !signed_by_no_one(id) &&
+        !td_signature_ok(msg, p->auth_key, p->auth_key_len, NULL)) {
+        td_log(p, "%s: refused, its signature is not the session key's", info->name);
+        td_reply_error(p, &rq, TD_ERROR_INVALID_AUTHENTICATION);
+        return;
+    }
+    if (!h) {
+        answer_by_name(p, &rq);
         return;
     }
     h->fn(p, &rq);
