@@ -9,3 +9,6 @@ test/host/dash_tests.dSYM/
 tools/o5golden/.build/
 tools/o5golden/Sources/o5golden/Upstream/
 tools/o5golden/Package.resolved
+test/host/tandem_tests
+test/host/tandem_tests.dSYM/
+test/host/tandem_stdio
