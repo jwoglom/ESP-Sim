@@ -153,7 +153,10 @@ func (s *script) cargo(chr int, name string, cargo []byte) {
 }
 
 func encodeRequest(tx int, name string, params map[string]interface{}, mtu int) [][]byte {
-	env := messages.Env{}
+	// Signed requests carry an HMAC under the session key, as an app's do, and
+	// not under the placeholder cliparser falls back to: faketandem refuses a
+	// signed request that does not verify.
+	env := messages.Env{AuthenticationKey: string(sessionKey)}
 	if mtu > 23 {
 		env.MaxChunkSize = strconv.Itoa(mtu - 5)
 	}

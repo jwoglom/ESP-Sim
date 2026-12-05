@@ -707,7 +707,11 @@ Where it parts from faketandem:
 - Insulin on board is not saved: after a restart it starts from nothing.
 - The timed steps of a cartridge change fall due on the pump's once-a-second
   tick, so each can be up to a second later than faketandem's.
-- A signed request's signature is not checked, as in faketandem.
+- A signed request's signature is not checked. faketandem checks it and
+  answers one that does not verify with an `ErrorResponse`
+  (`INVALID_AUTHENTICATION_ERROR`) and does nothing; the C pump acts on it.
+  The recorded sessions sign every request with the session key, as an app
+  does, so they do not cover this.
 - Not here: faketandem's HTTP harness, fault injection, scenarios and request
   log.
 
