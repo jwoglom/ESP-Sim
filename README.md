@@ -736,6 +736,11 @@ tools/tandemgen/gen.sh -check
 sessions. `FAKETANDEM_DIR=<checkout>` uses a local faketandem instead of
 cloning the pinned commit.
 
+CI runs `gen.sh -check` on every pull request against the pinned commit, and
+once a day against faketandem's newest main (`.github/workflows/faketandem-latest.yml`,
+which can also be run by hand). A failure in the daily run means faketandem
+has changed in a way the C pump does not follow yet.
+
 ## License
 
 GPL-3.0-or-later, as the code it was ported from. The CareSens Air's protocol
