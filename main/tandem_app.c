@@ -11,6 +11,7 @@
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/time.h>
@@ -180,14 +181,50 @@ void tandem_app_start(void)
     ESP_LOGW(TAG, "pairing code %s%s", pump->st.pairing_code, pump->st.paired ? " (a phone has paired)" : "");
     ESP_LOGI(TAG, "history: %lu records kept, room for %d", (unsigned long)tandem_history_kept(pump),
              history ? CONFIG_ESPSIM_TANDEM_HISTORY : TD_HISTORY_SAVED);
-    /* The pairing's elliptic-curve arithmetic runs on this stack. */
-    xTaskCreatePinnedToCore(tandem_task, "tandem", 12288, NULL, 5, NULL, tskNO_AFFINITY);
 }
 
-/* Once the radio is up. */
+/* The status screen: the pairing code while the pump shows it and no phone
+ * is on, then what the pump is doing. */
+void tandem_app_display_status(sim_status_t *s)
+{
+    bool connected, authenticated, suspended, showing_code, alarm = false;
+    double reservoir;
+    char code[sizeof s->code];
+    LOCKED({
+        connected = pump->connected;
+        authenticated = pump->authenticated;
+        suspended = pump->st.suspended;
+        reservoir = pump->st.reservoir;
+        showing_code = pump->st.pairing_state >= TD_PAIR_STEP1;
+        snprintf(code, sizeof code, "%s", pump->st.pairing_code);
+        for (int i = 0; i < pump->st.n_alerts; i++) {
+            alarm |= pump->st.alerts[i].category == TD_NOTE_ALARM || pump->st.alerts[i].category == TD_NOTE_MALFUNCTION;
+        }
+    });
+    snprintf(s->name, sizeof s->name, "Mobi");
+    s->connected = connected;
+    if (showing_code) {
+        memcpy(s->code, code, sizeof s->code);
+        snprintf(s->code_label, sizeof s->code_label, "pin");
+    }
+    if (connected && !authenticated) {
+        snprintf(s->state, sizeof s->state, "pairing");
+    } else if (alarm) {
+        snprintf(s->state, sizeof s->state, "alarm");
+    } else if (suspended) {
+        snprintf(s->state, sizeof s->state, "suspended");
+    } else {
+        snprintf(s->state, sizeof s->state, "%.2fU left", reservoir);
+    }
+}
+
+/* Once the radio is up: its event queue is made by ble_start(), and the task
+ * waits on it from the start (on a one-core C3, before app_main goes on). */
 void tandem_app_advertise(void)
 {
     LOCKED(advertise());
+    /* The pairing's elliptic-curve arithmetic runs on this stack. */
+    xTaskCreatePinnedToCore(tandem_task, "tandem", 12288, NULL, 5, NULL, tskNO_AFFINITY);
 }
 
 /* ---- the panel -------------------------------------------------------------------- */
