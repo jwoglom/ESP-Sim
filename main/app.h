@@ -76,6 +76,7 @@ void tandem_app_start(void);
 void tandem_app_advertise(void);
 const tandem_state_t *tandem_app_state(void);
 size_t tandem_app_status_json(char *out, size_t cap);
+void tandem_app_display_status(sim_status_t *s); /* the status screen's lines */
 const char *tandem_app_command(const char *body); /* NULL, or what was wrong */
 
 /* cgm_app.c: the simulated Dexcom G6 or G7. */

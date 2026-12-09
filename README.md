@@ -708,17 +708,21 @@ Where it parts from faketandem:
 - The history log keeps its newest 1,024 records in memory (22 KB, taken
   only while the board is a Tandem pump; `ESPSIM_TANDEM_HISTORY` in
   `idf.py menuconfig`): with five-minute basal records on, about three and a
-  half days. Sequence numbers go on counting. The newest 96 are also saved to
-  flash and are what the pump has after a restart. faketandem keeps them all.
+  half days. An ESP32-C3 keeps 256 (about 21 hours), as it has no PSRAM.
+  Sequence numbers go on counting. The newest 96 are also saved to flash and
+  are what the pump has after a restart. faketandem keeps them all.
 - Insulin on board is not saved: after a restart it starts from nothing.
 - The timed steps of a cartridge change fall due on the pump's once-a-second
   tick, so each can be up to a second later than faketandem's.
 - Not here: faketandem's HTTP harness, fault injection, scenarios and request
   log.
 
-**Not yet run on a board.** The host tests below pass and the firmware builds
-(it is 65 KB larger with the Tandem pump), but no phone app has paired with a
-board running it yet.
+**No phone app has paired with it yet.** On an ESP32-C3 board it starts,
+advertises as `Tandem Mobi …`, and takes and drops Bluetooth connections;
+the host tests below pass. On a C3 it leaves the least memory of any pump:
+about 29 KB free when idle (the others leave about 50 KB), and in testing a
+burst of parallel control-panel requests took it down to 1 KB for a moment.
+Go easy on the panel there.
 
 The host tests (`make -C test/host tandem`) check every generated message
 against values faketandem's own Go types parsed, the framing against
