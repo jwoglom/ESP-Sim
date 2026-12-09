@@ -338,6 +338,55 @@ static bool json_str(const char *j, const char *key, char *out, size_t cap)
     return *p == '"';
 }
 
+void medtrum_app_display_status(sim_status_t *s)
+{
+    snprintf(s->name, sizeof s->name, "Medtrum");
+    s->connected = ble_medtrum_connected();
+    if (mu == NULL) {
+        snprintf(s->state, sizeof s->state, "starting");
+        return;
+    }
+    uint8_t state;
+    unsigned reservoir;
+    LOCKED({
+        state = patch.status.state;
+        reservoir = patch.status.reservoir;
+    });
+    const char *w = NULL;
+    switch (state) {
+    case MEDTRUM_STATE_NONE:
+    case MEDTRUM_STATE_IDLE: w = "no patch"; break;
+    case MEDTRUM_STATE_FILLED: w = "filled"; break;
+    case MEDTRUM_STATE_PRIMING: w = "priming"; break;
+    case MEDTRUM_STATE_PRIMED: w = "primed"; break;
+    case MEDTRUM_STATE_EJECTING:
+    case MEDTRUM_STATE_EJECTED: w = "ejected"; break;
+    case MEDTRUM_STATE_ACTIVE:
+    case MEDTRUM_STATE_ACTIVE_ALT: w = NULL; break;
+    case MEDTRUM_STATE_OCCLUSION: w = "occlusion"; break;
+    case MEDTRUM_STATE_EXPIRED: w = "expired"; break;
+    case MEDTRUM_STATE_RESERVOIR_EMPTY: w = "empty"; break;
+    case MEDTRUM_STATE_PATCH_FAULT:
+    case MEDTRUM_STATE_PATCH_FAULT2:
+    case MEDTRUM_STATE_BASE_FAULT: w = "fault"; break;
+    case MEDTRUM_STATE_BATTERY_OUT: w = "battery out"; break;
+    case MEDTRUM_STATE_STOPPED: w = "stopped"; break;
+    default:
+        if (state >= MEDTRUM_STATE_LOW_BG_SUSPENDED && state <= MEDTRUM_STATE_PAUSED) {
+            w = "suspended";
+        } else {
+            snprintf(s->state, sizeof s->state, "state %u", state);
+            return;
+        }
+    }
+    if (w) {
+        snprintf(s->state, sizeof s->state, "%s", w);
+    } else {
+        unsigned h = reservoir * 5; /* pulses of 0.05 U */
+        snprintf(s->state, sizeof s->state, "%u.%02uU left", h / 100, h % 100);
+    }
+}
+
 size_t medtrum_app_status_json(char *out, size_t cap)
 {
     if (mu == NULL) {

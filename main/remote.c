@@ -2,7 +2,8 @@
  * Remote access over Wi-Fi, for developers: the log and new firmware.
  *
  *   GET  /log?since=N  the log, from byte N of everything logged since boot
- *                      (the last 32 KB are kept). The X-Log-Next header is
+ *                      (the last CONFIG_ESPSIM_LOG_KB KB are kept: 32,
+ *                      16 on the ESP32-C3). The X-Log-Next header is
  *                      the N for the next call; a smaller one than sent means
  *                      the board restarted.
  *   GET  /ypsohistory  the YpsoPump's event log, newest first.
@@ -29,6 +30,7 @@
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "nvs.h"
+#include "sdkconfig.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -36,7 +38,10 @@ static const char *TAG = "remote";
 
 /* ---- the log ring ----------------------------------------------------------------------- */
 
-#define RING (32 * 1024)
+#ifndef CONFIG_ESPSIM_LOG_KB
+#define CONFIG_ESPSIM_LOG_KB 32 /* an sdkconfig from before the option: as it was */
+#endif
+#define RING (CONFIG_ESPSIM_LOG_KB * 1024)
 static char ring[RING];
 static uint32_t total; /* bytes ever logged since boot */
 static portMUX_TYPE ring_mux = portMUX_INITIALIZER_UNLOCKED;
@@ -88,7 +93,7 @@ static esp_err_t get_log(httpd_req_t *req)
     httpd_resp_set_type(req, "text/plain; charset=utf-8");
     httpd_resp_set_hdr(req, "X-Log-Next", next);
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
-    /* In small pieces: no 32 KB buffer to spare. Lines logged meanwhile may
+    /* In small pieces: no buffer the size of the log to spare. Lines logged meanwhile may
      * overwrite the oldest part; that much is lost, nothing else. */
     char piece[512];
     for (uint32_t at = from; at < end;) {
