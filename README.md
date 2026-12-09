@@ -719,10 +719,8 @@ Where it parts from faketandem:
 
 **No phone app has paired with it yet.** On an ESP32-C3 board it starts,
 advertises as `Tandem Mobi …`, and takes and drops Bluetooth connections;
-the host tests below pass. On a C3 it leaves the least memory of any pump:
-about 29 KB free when idle (the others leave about 50 KB), and in testing a
-burst of parallel control-panel requests took it down to 1 KB for a moment.
-Go easy on the panel there.
+the host tests below pass. On a C3 it leaves about 63 KB free when idle;
+nonstop parallel control-panel requests took that to 29 KB in testing.
 
 The host tests (`make -C test/host tandem`) check every generated message
 against values faketandem's own Go types parsed, the framing against
