@@ -8,6 +8,7 @@
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -141,6 +142,57 @@ size_t cgm_app_on_read(cgm_chr_t chr, uint8_t *out, size_t cap)
     size_t n;
     LOCKED(n = cgm_on_read(&cgm, chr, out, cap));
     return n;
+}
+
+bool cgm_app_display_status(sim_status_t *s)
+{
+    uint8_t kind, state;
+    bool connected, signal_loss;
+    uint16_t glucose = 0;
+    char id[sizeof cgm.st.id];
+    LOCKED({
+        kind = cgm.st.kind;
+        memcpy(id, cgm.st.id, sizeof id);
+        state = cgm_current_state(&cgm.st, now_s(NULL));
+        connected = cgm.connected;
+        signal_loss = cgm.st.signal_loss;
+        if (cgm.st.n_hist) {
+            glucose = cgm.st.hist[cgm.st.n_hist - 1].glucose;
+        }
+    });
+    if (kind == CGM_OFF) {
+        return false;
+    }
+    snprintf(s->name, sizeof s->name, "%s", kind == CGM_G6 ? "G6" : "G7");
+    s->connected = connected;
+    /* The pairing code: a G6's transmitter ID (typed into the app), or what
+     * follows DXCM in a G7's name */
+    id[sizeof id - 1] = 0;
+    snprintf(s->code, sizeof s->code, "%s", id);
+    const char *w;
+    switch (state) {
+    case CGM_STATE_OK: w = NULL; break;
+    case CGM_STATE_WARMUP: w = "warmup"; break;
+    case CGM_STATE_STOPPED: w = "stopped"; break;
+    case CGM_STATE_G6_SESSION_FAILURE: w = "sess failed"; break;
+    case CGM_STATE_G7_TEMPORARY_ISSUE: w = "temp issue"; break;
+    case CGM_STATE_G7_EXPIRED: w = "expired"; break;
+    case CGM_STATE_G7_FAILED: w = "failed"; break;
+    case CGM_STATE_G7_SESSION_ENDED: w = "ended"; break;
+    default:
+        snprintf(s->state, sizeof s->state, "state %u", state);
+        return true;
+    }
+    if (signal_loss) {
+        snprintf(s->state, sizeof s->state, "signal loss");
+    } else if (w) {
+        snprintf(s->state, sizeof s->state, "%s", w);
+    } else if (glucose) {
+        snprintf(s->state, sizeof s->state, "%u mg/dL", glucose);
+    } else {
+        snprintf(s->state, sizeof s->state, "no reading");
+    }
+    return true;
 }
 
 size_t cgm_app_status_json(char *out, size_t cap)

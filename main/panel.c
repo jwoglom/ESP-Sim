@@ -52,6 +52,7 @@ static int sta_failures;
 static bool ap_started;
 static bool sta_joined;
 static bool sntp_started;
+static char sta_ssid[33]; /* the saved network, "" if none */
 
 void panel_ap_credentials(char ssid[33], char pass[17])
 {
@@ -133,6 +134,7 @@ static void wifi_start(void)
         wifi_config_t sta = {0};
         memcpy(sta.sta.ssid, ssid, strlen(ssid));
         memcpy(sta.sta.password, pass, strlen(pass));
+        snprintf(sta_ssid, sizeof sta_ssid, "%s", ssid);
         esp_wifi_set_mode(WIFI_MODE_STA);
         esp_wifi_set_config(WIFI_IF_STA, &sta);
         ESP_LOGI(TAG, "joining \"%s\"", ssid);
@@ -145,6 +147,25 @@ static void wifi_start(void)
 bool panel_sta_joined(void)
 {
     return sta_joined;
+}
+
+void panel_net_status(char ssid[33], char ip[16])
+{
+    const char *key;
+    if (sta_joined || !ap_started) {
+        snprintf(ssid, 33, "%s", sta_ssid);
+        key = "WIFI_STA_DEF";
+    } else {
+        char pass[17];
+        panel_ap_credentials(ssid, pass);
+        key = "WIFI_AP_DEF";
+    }
+    ip[0] = 0;
+    esp_netif_ip_info_t info;
+    esp_netif_t *netif = esp_netif_get_handle_from_ifkey(key);
+    if ((sta_joined || ap_started) && netif && esp_netif_get_ip_info(netif, &info) == ESP_OK && info.ip.addr) {
+        snprintf(ip, 16, IPSTR, IP2STR(&info.ip));
+    }
 }
 
 bool panel_ap_active(void)

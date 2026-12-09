@@ -8,6 +8,7 @@
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/time.h>
@@ -143,6 +144,28 @@ void ypso_app_start(void)
 const ypso_state_t *ypso_app_state(void)
 {
     return &pump.st;
+}
+
+void ypso_app_display_status(sim_status_t *s)
+{
+    int32_t reservoir;
+    bool suspended;
+    LOCKED({
+        reservoir = pump.st.reservoir;
+        suspended = pump.st.suspended;
+    });
+    snprintf(s->name, sizeof s->name, "Ypso");
+    s->connected = ble_connected();
+    int32_t passkey = ble_passkey();
+    if (passkey >= 0) {
+        snprintf(s->state, sizeof s->state, "PIN %06ld", (long)passkey);
+    } else if (reservoir < 0) {
+        snprintf(s->state, sizeof s->state, "no cartridge");
+    } else if (suspended) {
+        snprintf(s->state, sizeof s->state, "suspended");
+    } else {
+        snprintf(s->state, sizeof s->state, "%ld.%02ldU left", (long)(reservoir / 100), (long)(reservoir % 100));
+    }
 }
 
 void ypso_app_on_connect(void)

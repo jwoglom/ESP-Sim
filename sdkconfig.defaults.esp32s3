@@ -1,0 +1,3 @@
+# ESP32-S3 with 8 MB of flash (read after sdkconfig.defaults).
+CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"

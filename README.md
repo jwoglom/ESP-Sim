@@ -1,4 +1,4 @@
-# ESP-Sim: an Omnipod DASH and Omnipod 5 pod, and Dexcom G6 and G7 CGM, simulator on the ESP32-S3
+# ESP-Sim: an Omnipod DASH and Omnipod 5 pod, and Dexcom G6 and G7 CGM, simulator on the ESP32-S3 or ESP32-C3
 
 > **Test equipment only.** ESP-Sim pretends to be an insulin pod, and
 > optionally a CGM, so that controller apps (Loop, Trio and others using
@@ -25,6 +25,36 @@ see [Omnipod 5](#omnipod-5) and [Dexcom G6 and G7](#dexcom-g6-and-g7) below.
 Any ESP32-S3 board with 8 MB of flash (developed on an ESP32-S3 QFN56 rev
 v0.2 with 8 MB flash and 8 MB PSRAM, over its built-in USB serial/JTAG port).
 
+An ESP32-C3 with 4 MB of flash works too, with less room to spare:
+
+- **Memory.** The C3 has 400 KB of SRAM and no PSRAM. To leave the heap
+  enough for Wi-Fi and Bluetooth together, the C3 build runs the Wi-Fi,
+  Bluetooth controller, FreeRTOS and heap code from flash instead of IRAM
+  (`sdkconfig.defaults.esp32c3`), and Wi-Fi keeps 6 receive buffers instead
+  of 10. That is a little slower, and does not turn anything off. It keeps
+  the last 16 KB of log for `GET /log`, not 32 KB (`CONFIG_ESPSIM_LOG_KB`).
+  The log prints free heap, and its lowest point since boot, every five
+  minutes: watch it if you add features. With a pod, a G7, the screen and
+  a phone connecting, about 49 KB is free; under heavy control-panel use it
+  has gone down to 25 KB.
+- **Flash.** `partitions_4mb.csv` has the same layout as `partitions.csv`,
+  with two 1.94 MB app slots instead of 3 MB. Firmware over Wi-Fi still works.
+- **Screen.** Some C3 boards have a 0.42" SSD1306 OLED (72x40) on I2C, at
+  0x3C on GPIO5 (SDA) and GPIO6 (SCL). The C3 build looks for one at boot and
+  goes on without it if there is none. It shows:
+  - line 1: the Wi-Fi network's name, then its address, 3 seconds each
+  - line 2: the simulators running, such as `DASH+G7`
+  - lines 3-4: each simulator in turn, 3 seconds each: its name, `conn`
+    with a phone connected or `adv` while it waits for one, then its state
+    (`unpaired`, `120.50U left`, `142 mg/dL`, a YpsoPump's pairing `PIN`).
+    A CGM waiting for a phone shows its pairing code instead of `adv`: a
+    G6's transmitter ID (`G6 code 81AB7Q`), or a G7's 2 characters after
+    `DXCM` (`G7 code 4F`: it advertises as `DXCM4F`).
+
+  Text too long for the screen scrolls across. The S3 build has it off; turn
+  it on, or change the pins, under ESP-Sim in `idf.py menuconfig`
+  (`CONFIG_ESPSIM_DISPLAY`).
+
 ## Build and flash
 
 You need [ESP-IDF v5.5](https://docs.espressif.com/projects/esp-idf/en/v5.5.6/esp32s3/get-started/)
@@ -45,6 +75,22 @@ idf.py -p /dev/cu.usbmodem1101 build flash monitor
 
 (Use your board's port: `ls /dev/cu.usbmodem*`.)
 
+For an ESP32-C3, build in its own directory, with its own `sdkconfig`, so the
+S3 build is left as it is:
+
+```bash
+idf.py -B build-c3 -D SDKCONFIG=build-c3/sdkconfig set-target esp32c3
+```
+
+```bash
+idf.py -B build-c3 -D SDKCONFIG=build-c3/sdkconfig -p /dev/cu.usbmodem101 build flash monitor
+```
+
+The settings for each chip are in `sdkconfig.defaults` (both) and
+`sdkconfig.defaults.esp32s3` or `sdkconfig.defaults.esp32c3`. They are read
+only when the `sdkconfig` is made: after changing one, delete
+`build-c3/sdkconfig` (or `sdkconfig` for the S3) and build again.
+
 **Local time.** The board keeps the local time of wherever its control panel
 is opened: the panel sends the browser's time zone, and the board keeps it.
 The simulated YpsoPump's clock follows: at start-up, at each network time
@@ -56,10 +102,11 @@ point), it serves its log and takes new firmware there. Anyone on the same
 network can do both, as with the control panel: keep it to a network you
 trust.
 
-- `GET /log?since=N`: the board's last 32 KB of log. The `X-Log-Next` header
-  is the `N` for the next call.
-- `POST /ota` with `build/esp_sim_dash.bin` as the body: written to the other
-  app slot, checked, and booted. If the new firmware does not stay up for a
+- `GET /log?since=N`: the board's last 32 KB of log (16 KB on a C3). The
+  `X-Log-Next` header is the `N` for the next call.
+- `POST /ota` with `build/esp_sim_dash.bin` (`build-c3/` for a C3) as the
+  body: written to the other app slot, checked, and booted. An image built
+  for the other chip is refused. If the new firmware does not stay up for a
   minute, the bootloader goes back to the one before.
 
 ```bash
@@ -68,6 +115,10 @@ tools/remote.sh log 192.168.1.50
 
 ```bash
 tools/remote.sh flash 192.168.1.50
+```
+
+```bash
+tools/remote.sh flash 192.168.1.50 build-c3
 ```
 
 The flash is laid out in two app slots for this (`partitions.csv`). A board

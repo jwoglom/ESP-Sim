@@ -3,3 +3,4 @@ draw_tests
 serial_tests
 portal_tests
 dns_tests
+screen_tests
