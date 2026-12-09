@@ -13,7 +13,8 @@
 
 int failures, checks;
 
-static inline uint32_t td_f32_bits(float f)
+/* Used by the generated checks only when a message has a float field. */
+static inline __attribute__((unused)) uint32_t td_f32_bits(float f)
 {
     uint32_t bits;
     memcpy(&bits, &f, sizeof bits);
