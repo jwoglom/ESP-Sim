@@ -19,7 +19,8 @@ typedef struct {
     char name[12];  /* short: "DASH", "O5", "Ypso", "Medtrum", "G6", "G7" */
     bool connected; /* a phone is connected to it */
     char state[24]; /* a few words: "unpaired", "120.50U left", "142 mg/dL" */
-    char code[8];   /* a pairing code to show while it waits for a phone, "" none */
+    char code[8];   /* a pairing code to show while it waits for a phone, "" none:
+                     * a G6's transmitter ID, a G7's 2 characters after DXCM */
 } sim_status_t;
 
 #define SCREEN_MAX_SIMS 2 /* the pump and the CGM */

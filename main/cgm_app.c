@@ -165,11 +165,10 @@ bool cgm_app_display_status(sim_status_t *s)
     }
     snprintf(s->name, sizeof s->name, "%s", kind == CGM_G6 ? "G6" : "G7");
     s->connected = connected;
-    if (kind == CGM_G7) {
-        /* The G7's pairing code: its name is DXCM and this */
-        id[sizeof id - 1] = 0;
-        snprintf(s->code, sizeof s->code, "%s", id);
-    }
+    /* The pairing code: a G6's transmitter ID (typed into the app), or what
+     * follows DXCM in a G7's name */
+    id[sizeof id - 1] = 0;
+    snprintf(s->code, sizeof s->code, "%s", id);
     const char *w;
     switch (state) {
     case CGM_STATE_OK: w = NULL; break;

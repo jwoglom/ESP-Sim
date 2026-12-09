@@ -124,6 +124,17 @@ int main(void)
     CHECK(same(a, b, 22, 29)); /* connected: "G7 conn", code or not */
     info.sims[1].connected = false;
 
+    /* A G6's 6-character code: "G6 code 81AB7Q" is too wide, so it scrolls */
+    snprintf(info.sims[1].name, sizeof info.sims[1].name, "G6");
+    snprintf(info.sims[1].code, sizeof info.sims[1].code, "81AB7Q");
+    CHECK(screen_text_width("G6 code 81AB7Q") > SCREEN_W);
+    screen_render(a, &info, SCREEN_PERIOD_MS + 100);
+    screen_render(b, &info, 2 * SCREEN_PERIOD_MS - 1);
+    show("the G6, with its code, scrolled to the end", b);
+    CHECK(left(a, 22, 29) == 0);
+    CHECK(!same(a, b, 22, 29));
+    CHECK(same(a, b, 31, 37));
+
     /* One simulator: it stays */
     info.n_sims = 1;
     screen_render(a, &info, 0);

@@ -47,8 +47,9 @@ An ESP32-C3 with 4 MB of flash works too, with less room to spare:
   - lines 3-4: each simulator in turn, 3 seconds each: its name, `conn`
     with a phone connected or `adv` while it waits for one, then its state
     (`unpaired`, `120.50U left`, `142 mg/dL`, a YpsoPump's pairing `PIN`).
-    A G7 waiting for a phone shows its pairing code instead of `adv`
-    (`G7 code 4F`: it advertises as `DXCM4F`).
+    A CGM waiting for a phone shows its pairing code instead of `adv`: a
+    G6's transmitter ID (`G6 code 81AB7Q`), or a G7's 2 characters after
+    `DXCM` (`G7 code 4F`: it advertises as `DXCM4F`).
 
   Text too long for the screen scrolls across. The S3 build has it off; turn
   it on, or change the pins, under ESP-Sim in `idf.py menuconfig`
